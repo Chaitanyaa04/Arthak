@@ -161,7 +161,7 @@ class AppPrefs private constructor(c: Context) {
     val lastScan = MutableStateFlow(sp.getLong("lastscan", 0L))
     val updateCheck = MutableStateFlow(sp.getBoolean("updcheck", true))
     /** NORMAL sees stable releases only; DEVELOPER also sees dev builds. Default is NORMAL. */
-    val updateChannel = MutableStateFlow(if (sp.getString("updchannel", "NORMAL") == "DEVELOPER") "DEVELOPER" else "NORMAL")
+    val updateChannel = MutableStateFlow(Version.channelOrDefault(sp.getString("updchannel", null)))
     val latestTag = MutableStateFlow(sp.getString("latesttag", "") ?: "")
     val lastUpdateCheck = MutableStateFlow(sp.getLong("lastupd", 0L))
     val notifiedTag = MutableStateFlow(sp.getString("notifiedtag", "") ?: "")
@@ -389,7 +389,7 @@ class AppPrefs private constructor(c: Context) {
     fun setLastScan(v: Long) { lastScan.value = v; sp.edit().putLong("lastscan", v).apply() }
     fun setUpdateCheck(v: Boolean) { updateCheck.value = v; sp.edit().putBoolean("updcheck", v).apply() }
     fun setUpdateChannel(v: String) {
-        val value = if (v == "DEVELOPER") "DEVELOPER" else "NORMAL"
+        val value = Version.channelOrDefault(v)
         updateChannel.value = value
         sp.edit().putString("updchannel", value).apply()
     }

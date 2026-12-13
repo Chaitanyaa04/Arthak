@@ -457,7 +457,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                     color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
                 )
                 if (!usageOk) {
-                    UsageSetupSteps(false, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
+                    UsageSetupSteps(false, { openAppInfo(ctx) }, { openUsageAccess(ctx) })
                 } else {
                     Cap("Usage access ready", color = L.green)
                 }
@@ -1374,13 +1374,14 @@ private fun HelpPage(onBack: () -> Unit) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CapInfo("Restricted usage access", "Android blocks sensitive permissions for sideloaded apps. Unlock once, then allow access.", color = L.text)
                 Step(1, "Tap “Open App info” below.")
-                Step(2, "Tap the ⋮ menu at the top-right.")
+                Step(2, "Tap the ⋮ menu at the top-right — shown in the preview here.")
+                AppInfoMenuGuide(onOpen = { openAppInfo(ctx) })
                 Step(3, "Choose “Allow restricted settings” and confirm with your PIN or fingerprint.")
                 Step(4, "Come back and tap “Open usage access”, then switch Arthak on.")
                 InfoTip("If ⋮ has no option, tap the usage-access toggle once to reveal the block message, then revisit App info.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MonoButton("Open App info", { openAppInfo(ctx) })
-                    MonoButton("Open usage access", { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }, filled = false)
+                    MonoButton("Open usage access", { openUsageAccess(ctx) }, filled = false)
                 }
                 Spacer(Modifier.height(16.dp))
                 CapInfo("Play Protect", "This build has no notification-reading code. Its only internet use is signed updates from your GitHub repo, which you can switch off.", color = L.text)
@@ -1433,6 +1434,13 @@ private fun UpdatesPage(
     val st by Updater.state.collectAsState()
     val auto by p.updateCheck.collectAsState()
     val channel by p.updateChannel.collectAsState()
+    var askDeveloper by remember { mutableStateOf(false) }
+    fun applyChannel(target: String) {
+        p.setUpdateChannel(target)
+        p.setLatestTag("")   // never keep a subtitle from the other channel
+        UpdateScheduler.sync(ctx)
+        Updater.check(ctx, manual = true)
+    }
     LaunchedEffect(Unit) {
         if (auto) Updater.check(ctx, manual = false)
         else { p.setLatestTag(""); Updater.state.value = UpdState.Idle }
@@ -1472,15 +1480,21 @@ private fun UpdatesPage(
                     else Updater.check(ctx, manual = true)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CapInfo("Update channel", "Normal gets stable releases. Developer also gets dev builds.", color = L.text)
+                    CapInfo(
+                        "Update channel",
+                        "Normal is the default: tested stable releases only. Developer also gets test builds and must be chosen on purpose.",
+                        color = L.text
+                    )
                     SegmentedChoice(
                         labels = listOf("Normal", "Developer"),
-                        selected = if (channel == "DEVELOPER") 1 else 0,
+                        selected = if (channel == Version.CHANNEL_DEVELOPER) 1 else 0,
                         onSelect = {
-                            p.setUpdateChannel(if (it == 0) "NORMAL" else "DEVELOPER")
-                            p.setLatestTag("")   // never keep a subtitle from the other channel
-                            UpdateScheduler.sync(ctx)
-                            Updater.check(ctx, manual = true)
+                            val target = if (it == 0) Version.CHANNEL_NORMAL else Version.CHANNEL_DEVELOPER
+                            when {
+                                target == channel -> {}
+                                target == Version.CHANNEL_DEVELOPER -> askDeveloper = true
+                                else -> applyChannel(target)
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(), fill = true
                     )
@@ -1495,6 +1509,28 @@ private fun UpdatesPage(
             }
         }
     }
+
+    if (askDeveloper) AlertDialog(
+        onDismissRequest = { askDeveloper = false },
+        containerColor = L.surface,
+        shape = RoundedCornerShape(14.dp),
+        title = { Text("Use developer builds?", color = L.text, fontSize = 18.sp) },
+        text = {
+            Text(
+                "Normal is the default and only offers tested stable releases. Developer also offers test builds named 9.9.x. Those carry a much higher version code, so after installing one you cannot return to a stable build without uninstalling the app first.",
+                color = L.muted, fontSize = 14.sp, lineHeight = 20.sp
+            )
+        },
+        confirmButton = {
+            TextButton({
+                askDeveloper = false
+                applyChannel(Version.CHANNEL_DEVELOPER)
+            }) { Text("Use Developer", color = L.accent) }
+        },
+        dismissButton = {
+            TextButton({ askDeveloper = false }) { Text("Stay on Normal", color = L.text) }
+        }
+    )
 }
 
 @Composable

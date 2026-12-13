@@ -1,6 +1,7 @@
 package com.mtracker.app
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -56,5 +57,18 @@ class VersionTest {
         assertFalse(Version.isStableRelease("dev-9.9.61", false))
         assertFalse(Version.isStableRelease("v1.4.0-rc1", true))
         assertFalse(Version.isStableRelease("v1.4.0+build.5", false))
+    }
+
+    @Test
+    fun updateChannelIsNormalUntilSomeoneExplicitlyOptsIn() {
+        // A first install stores nothing at all; that must mean Normal.
+        assertEquals(Version.CHANNEL_NORMAL, Version.channelOrDefault(null))
+        assertEquals(Version.CHANNEL_NORMAL, Version.channelOrDefault(""))
+        assertEquals(Version.CHANNEL_NORMAL, Version.channelOrDefault("   "))
+        assertEquals(Version.CHANNEL_NORMAL, Version.channelOrDefault("normal"))
+        assertEquals(Version.CHANNEL_NORMAL, Version.channelOrDefault("garbage"))
+
+        assertEquals(Version.CHANNEL_DEVELOPER, Version.channelOrDefault("DEVELOPER"))
+        assertEquals(Version.CHANNEL_DEVELOPER, Version.channelOrDefault(" developer "))
     }
 }

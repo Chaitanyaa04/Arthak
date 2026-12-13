@@ -10,16 +10,22 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -57,15 +63,71 @@ fun openAppInfo(c: Context) {
     c.openSafely(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName)))
 }
 
+/**
+ * Opens the closest usage-access page. Android's Settings app handles a package URI on the
+ * usage-access action and lands on Arthak's own toggle; devices without that handler fall back
+ * to the full list. The generic intent alone makes people hunt for the app in a long list.
+ */
+fun openUsageAccess(c: Context) {
+    val perApp = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + c.packageName))
+    if (runCatching { c.startActivity(perApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+    c.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+}
+
+/**
+ * A compact mock of the system App info page. Android exposes no API to open the
+ * "Allow restricted settings" menu directly, so show exactly where the three dots are.
+ * Tapping the card reopens App info for a real attempt.
+ */
+@Composable
+fun AppInfoMenuGuide(onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(L.bg)
+            .border(1.dp, L.border, shape)
+            .clickable(onClick = onOpen).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BrandMark(20.dp)
+            Spacer(Modifier.width(8.dp))
+            Text("Arthak", color = L.text, fontSize = 13.sp)
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier.size(30.dp).clip(CircleShape).background(L.accent.copy(alpha = 0.14f))
+                    .border(1.5.dp, L.accent, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.MoreVert, "Three-dot menu",
+                    tint = L.accent, modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Allow restricted settings", color = L.text, fontSize = 13.sp)
+            Spacer(Modifier.weight(1f))
+            Text("in the ⋮ menu", color = L.accent, fontSize = 11.sp)
+        }
+        Text(
+            "The three dots sit at the top-right of App info. Android only shows this menu for apps installed outside Play.",
+            color = L.muted, fontSize = 11.sp, lineHeight = 16.sp
+        )
+    }
+}
+
 /** Shortest safe path: unlock once, then allow usage access. Returning is auto-detected. */
 @Composable
 fun UsageSetupSteps(usageOk: Boolean, onUnlock: () -> Unit, onUsage: () -> Unit) {
     if (usageOk) Cap("Usage access ready", color = L.green)
     else {
-        MonoButton("1 · Unlock app", onUnlock)
-        Text("App info → ⋮ → Allow restricted settings → confirm.", color = L.muted, fontSize = 12.sp, lineHeight = 18.sp)
+        MonoButton("1 · Open App info → ⋮", onUnlock)
+        AppInfoMenuGuide(onUnlock)
         MonoButton("2 · Allow usage access", onUsage, filled = false)
-        Text("Switch Arthak on. We detect it when you return.", color = L.muted, fontSize = 12.sp, lineHeight = 18.sp)
+        Text(
+            "Android opens Arthak’s own toggle. Switch it on and come back — it is detected automatically.",
+            color = L.muted, fontSize = 12.sp, lineHeight = 18.sp
+        )
     }
 }
 
@@ -179,7 +241,7 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                                 Chip("No thanks", !wantReminders) { wantReminders = false }
                             }
                             if (wantReminders) {
-                                UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
+                                UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { openUsageAccess(ctx) })
                                 if (Build.VERSION.SDK_INT >= 33 && !Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
                                 else if (!notifOk) MonoButton("Open notification settings", {
                                     ctx.openSafely(Perms.notificationSettings(ctx))

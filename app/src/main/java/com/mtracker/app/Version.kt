@@ -34,4 +34,16 @@ object Version {
     /** Normal users only see strict stable tags like v1.4.2; developers also see tagged dev builds. */
     fun isStableRelease(tag: String, prerelease: Boolean): Boolean =
         !prerelease && STABLE.matches(tag.trim())
+
+    const val CHANNEL_NORMAL = "NORMAL"
+    const val CHANNEL_DEVELOPER = "DEVELOPER"
+
+    /**
+     * The channel stored in preferences. A first install has nothing stored, so it is Normal;
+     * anything that is not an explicit Developer opt-in also stays Normal. A damaged or missing
+     * value can never silently put a new user on test builds.
+     */
+    fun channelOrDefault(stored: String?): String =
+        if (stored?.trim().equals(CHANNEL_DEVELOPER, ignoreCase = true)) CHANNEL_DEVELOPER
+        else CHANNEL_NORMAL
 }

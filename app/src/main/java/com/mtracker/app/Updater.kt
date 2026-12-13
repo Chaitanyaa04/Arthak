@@ -120,7 +120,7 @@ object Updater {
     }
 
     /** Developer channel sees tagged dev builds and stable releases, ordered by version not publish time. */
-    suspend fun fetchReleases(c: Context, channel: String = "NORMAL", max: Int = 20): List<UpdateInfo> = withContext(Dispatchers.IO) {
+    suspend fun fetchReleases(c: Context, channel: String = Version.CHANNEL_NORMAL, max: Int = 20): List<UpdateInfo> = withContext(Dispatchers.IO) {
         val r = repo()
         if (!isValidRepo(r) || r.startsWith("YOUR_USER")) return@withContext emptyList()
         val limit = max.coerceIn(1, 100)
@@ -128,7 +128,7 @@ object Updater {
         val out = ArrayList<UpdateInfo>(releases.length())
         for (i in 0 until releases.length()) {
             val info = parseRelease(releases.getJSONObject(i)) ?: continue
-            if (channel != "DEVELOPER" && !Version.isStableRelease(info.tag, info.prerelease)) continue
+            if (channel != Version.CHANNEL_DEVELOPER && !Version.isStableRelease(info.tag, info.prerelease)) continue
             out.add(info)
         }
         out.sortWith { a, b -> when {
@@ -143,10 +143,10 @@ object Updater {
      * Normal users must not miss a stable release just because many dev builds fill the list.
      * GitHub's /releases/latest endpoint ignores prereleases, so it is the reliable source.
      */
-    suspend fun fetchLatest(c: Context, channel: String = "NORMAL"): UpdateInfo? = withContext(Dispatchers.IO) {
+    suspend fun fetchLatest(c: Context, channel: String = Version.CHANNEL_NORMAL): UpdateInfo? = withContext(Dispatchers.IO) {
         val r = repo()
         if (!isValidRepo(r) || r.startsWith("YOUR_USER")) return@withContext null
-        if (channel == "DEVELOPER") {
+        if (channel == Version.CHANNEL_DEVELOPER) {
             return@withContext fetchReleases(c, channel, 20).firstOrNull()
         }
         val info = parseRelease(JSONObject(readJsonBody("https://api.github.com/repos/$r/releases/latest")))
@@ -156,7 +156,7 @@ object Updater {
 
     fun canOffer(info: UpdateInfo?, channel: String, current: String): Boolean =
         info != null && isNewer(info.tag, current) &&
-            (channel == "DEVELOPER" || Version.isStableRelease(info.tag, info.prerelease))
+            (channel == Version.CHANNEL_DEVELOPER || Version.isStableRelease(info.tag, info.prerelease))
 
     private val TRUSTED_HOSTS = setOf(
         "github.com",
@@ -362,7 +362,7 @@ class UpdateWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) 
         if (!p.updateCheck.value) return Result.success()
         try {
             val channel = p.updateChannel.value
-            val offered = if (channel == "DEVELOPER") {
+            val offered = if (channel == Version.CHANNEL_DEVELOPER) {
                 Updater.fetchReleases(applicationContext, channel, 20)
                     .filter { Updater.canOffer(it, channel, BuildConfig.VERSION_NAME) }
             } else {
