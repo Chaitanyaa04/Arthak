@@ -542,7 +542,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
         var note by remember(kind) { mutableStateOf("") }
         val title = when (kind) {
             "GIVE" -> "Lend to $name"
-            "RECEIVE" -> "$name repaid you"
+            "RECEIVE" -> if (b < -0.004) "Money from $name" else "$name repaid you"
             else -> "Borrow from $name"
         }
         val amount = amt.toDoubleOrNull() ?: 0.0
@@ -555,8 +555,11 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                 Field("Note (optional)", note, { note = it })
                 Text(
                     when (kind) {
-                        "GIVE" -> "Money leaves the account. $name owes you more."
-                        "RECEIVE" -> "Money comes in. $name owes you less."
+                        "GIVE" -> if (b < -0.004) "Money leaves the account. You owe $name less."
+                            else "Money leaves the account. $name owes you more."
+                        "RECEIVE" -> if (b < -0.004)
+                            "Money comes in, but you owe $name — this adds to that debt. Use Lend to pay them down."
+                            else "Money comes in. $name owes you less."
                         else -> "You owe $name more. Pick an account only if they handed you cash."
                     }, color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
                 )

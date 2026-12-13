@@ -138,4 +138,40 @@ class PeopleMathTest {
         assertTrue(PeopleMath.repaymentSplit(0.0, mapOf(1L to 10.0)).isEmpty())
         assertTrue(PeopleMath.repaymentSplit(50.0, emptyMap()).isEmpty())
     }
+
+    @Test
+    fun repaymentPlanSeparatesDuesFromPeopleYouOwe() {
+        val plan = PeopleMath.repaymentPlan(
+            listOf(1L, 2L, 3L), mapOf(1L to 250.0, 2L to -80.0, 3L to 0.0)
+        )
+        assertEquals(mapOf(1L to 250.0), plan.dues)
+        assertEquals(listOf(2L), plan.youOwe)
+        assertEquals(listOf(3L), plan.noDues)
+        assertEquals(250.0, plan.duesTotal)
+        assertFalse(plan.blocked)
+    }
+
+    @Test
+    fun repaymentIsBlockedWhenYouOnlyOweThem() {
+        val plan = PeopleMath.repaymentPlan(listOf(2L, 3L), mapOf(2L to -80.0, 3L to 0.0))
+        assertTrue(plan.dues.isEmpty())
+        assertEquals(listOf(2L), plan.youOwe)
+        assertTrue(plan.blocked)
+    }
+
+    @Test
+    fun repaymentPlanAllowsCreditOnlyWhenNobodyIsOwedEitherWay() {
+        val plan = PeopleMath.repaymentPlan(listOf(4L), mapOf(4L to 0.0))
+        assertTrue(plan.dues.isEmpty())
+        assertTrue(plan.youOwe.isEmpty())
+        assertFalse(plan.blocked)
+    }
+
+    @Test
+    fun repaymentOfMixedGroupNeverCreditsThePersonYouOwe() {
+        val plan = PeopleMath.repaymentPlan(listOf(1L, 2L), mapOf(1L to 100.0, 2L to -300.0))
+        val alloc = PeopleMath.repaymentSplit(100.0, plan.dues)
+        assertEquals(100.0, alloc.getValue(1L))
+        assertFalse(2L in alloc)
+    }
 }

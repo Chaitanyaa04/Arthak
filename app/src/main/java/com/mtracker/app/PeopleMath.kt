@@ -29,6 +29,36 @@ object PeopleMath {
     }
 
     /**
+     * What a repayment can settle. A positive balance is money owed to you. A negative one is
+     * money you owe, which a receipt can never "repay" — it can only add to it. Zero balances
+     * stay separate so the form can still record money that leaves someone in credit.
+     */
+    data class RepaymentPlan(
+        val dues: Map<Long, Double>,
+        val youOwe: List<Long>,
+        val noDues: List<Long>
+    ) {
+        val duesTotal: Double get() = dues.values.sum()
+        /** True when a Repayment choice would do the opposite of its name. */
+        val blocked: Boolean get() = dues.isEmpty() && youOwe.isNotEmpty()
+    }
+
+    fun repaymentPlan(selected: Collection<Long>, balances: Map<Long, Double>): RepaymentPlan {
+        val dues = linkedMapOf<Long, Double>()
+        val youOwe = mutableListOf<Long>()
+        val noDues = mutableListOf<Long>()
+        selected.distinct().sorted().forEach { id ->
+            val b = balances[id] ?: 0.0
+            when {
+                b > 0.005 -> dues[id] = b
+                b < -0.005 -> youOwe += id
+                else -> noDues += id
+            }
+        }
+        return RepaymentPlan(dues, youOwe, noDues)
+    }
+
+    /**
      * Splits one receipt across the people it settles. Open dues are the weights, so a friend
      * paying two shares clears both in the right proportion. With nothing owed the money is
      * spread evenly. The returned amounts always add up to the receipt.

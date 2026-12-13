@@ -131,7 +131,8 @@ private fun ForPersonRow(
 /** A calm summary of who is behind an income entry. It never implies a due. */
 @Composable
 private fun IncomeSummaryRow(
-    people: List<Person>, selected: Set<Long>, payer: Long, settle: Boolean, onClick: () -> Unit
+    people: List<Person>, selected: Set<Long>, payer: Long,
+    settle: Boolean, due: Double, youOwe: Boolean, onClick: () -> Unit
 ) {
     val chosen = people.filter { it.id in selected }
     val title = when {
@@ -142,8 +143,10 @@ private fun IncomeSummaryRow(
     val payerName = chosen.firstOrNull { it.id == payer }?.name ?: chosen.firstOrNull()?.name.orEmpty()
     val context = when {
         chosen.isEmpty() -> "Optional · tap to add who paid"
-        settle -> "Repayment · settles what they owe"
-        else -> "$payerName paid · no dues"
+        !settle -> "$payerName paid · no dues"
+        due > 0.004 -> "Repayment · settles ${inr(due)}"
+        youOwe -> "You owe them · use People → Lend"
+        else -> "Repayment · leaves them in credit"
     }
     val shape = RoundedCornerShape(16.dp)
     Row(
@@ -683,6 +686,8 @@ fun AddEditTransactionSheet(
     var askIncomeKind by remember { mutableStateOf(false) }
     var incomeKindAnswered by remember { mutableStateOf(d.type == "INCOME" && initialIncome.isNotEmpty()) }
     val incomePayer = incomePayerId.takeIf { it in incomePeopleSel } ?: incomePeopleSel.firstOrNull() ?: 0L
+    // Repayment may only credit people who owe you; someone you owe is never a target.
+    val incomePlan = PeopleMath.repaymentPlan(incomePeopleSel, personBalances)
     var tripId by rememberSaveable(d.id) { mutableLongStateOf(d.tripId) }
     var addingPerson by remember { mutableStateOf(false) }
     val parsed = remember { if (d.items.isNotBlank()) parseItems(d.items) else emptyList<LineItem>() to emptyList<Adj>() }
@@ -1021,17 +1026,31 @@ fun AddEditTransactionSheet(
             )
             IncomeSummaryRow(
                 people = people, selected = incomePeopleSel, payer = incomePayer,
-                settle = incomeSettle, onClick = { showIncomePeople = true }
+                settle = incomeSettle, due = incomePlan.duesTotal,
+                youOwe = incomePlan.youOwe.isNotEmpty(),
+                onClick = { showIncomePeople = true }
             )
             if (incomePeopleSel.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Repayment", incomeSettle) { incomeSettle = true }
                     Chip("Just income", !incomeSettle) { incomeSettle = false }
                 }
+                val owedNames = incomePlan.youOwe.joinToString(", ") { id ->
+                    people.firstOrNull { it.id == id }?.name ?: "someone"
+                }
                 Text(
-                    if (incomeSettle) "Settles what they owe you, one row per person."
-                    else "Records money received. Balances stay unchanged.",
-                    color = L.muted, fontSize = 12.sp
+                    when {
+                        !incomeSettle -> "Records money received. Balances stay unchanged."
+                        incomePlan.dues.isNotEmpty() -> buildString {
+                            append("Settles ${inr(incomePlan.duesTotal)} of open dues, one row per person.")
+                            if (owedNames.isNotBlank()) append(" $owedNames left unchanged.")
+                        }
+                        incomePlan.youOwe.isNotEmpty() ->
+                            "You owe $owedNames. A receipt adds to that debt, so use People → Lend to pay them."
+                        else -> "No open dues; the money leaves them in credit."
+                    },
+                    color = if (incomeSettle && incomePlan.blocked && incomePlan.youOwe.isNotEmpty()) L.red else L.muted,
+                    fontSize = 12.sp
                 )
             }
         }
@@ -1232,10 +1251,18 @@ fun AddEditTransactionSheet(
                     type != "TRANSFER" && !settleMode && category.isBlank() -> error = "Choose a head"
                     accId == 0L -> error = "Pick an account"
                     type == "TRANSFER" && (toId == 0L || toId == accId) -> error = "Pick two different accounts"
+                    // A receipt can settle what they owe, never what you owe; that would grow the debt.
+                    settleMode && incomePlan.blocked -> {
+                        val owedNames = incomePlan.youOwe.joinToString(", ") { id ->
+                            people.firstOrNull { it.id == id }?.name ?: "someone"
+                        }
+                        error = "You owe $owedNames. Use People → Lend to pay them, or choose Just income."
+                    }
                     splitError.isNotBlank() && !settleMode -> error = splitError
                     // A repayment is a people settlement, so it closes group/trip dues like People → Repaid.
                     settleMode -> {
-                        val dues = incomePeopleSel.associateWith { (personBalances[it] ?: 0.0).coerceAtLeast(0.0) }
+                        // Zero-due people may still be recorded as credit; people you owe never are.
+                        val dues = incomePlan.dues.ifEmpty { incomePeopleSel.associateWith { 0.0 } }
                         val alloc = PeopleMath.repaymentSplit(round2(v), dues)
                         val payerName = people.firstOrNull { it.id == incomePayer }?.name.orEmpty()
                         val rows = incomePeopleSel.sorted().mapNotNull { pid ->
@@ -1331,7 +1358,10 @@ fun AddEditTransactionSheet(
 
     if (askIncomeKind) {
         val names = people.filter { it.id in incomePeopleSel }.joinToString(", ") { it.name }
-        val due = incomePeopleSel.sumOf { (personBalances[it] ?: 0.0).coerceAtLeast(0.0) }
+        val due = incomePlan.duesTotal
+        val owedNames = incomePlan.youOwe.joinToString(", ") { id ->
+            people.firstOrNull { it.id == id }?.name ?: "someone"
+        }
         AlertDialog(
             onDismissRequest = { askIncomeKind = false; incomeKindAnswered = true },
             containerColor = L.surface,
@@ -1339,16 +1369,26 @@ fun AddEditTransactionSheet(
             title = { Text("Repayment or income?", color = L.text, fontSize = 18.sp) },
             text = {
                 Text(
-                    if (due > 0.004)
-                        "Money from $names. Repayment settles ${inr(due)} of open dues; Just income records the money without changing any balance."
-                    else
-                        "Money from $names. Nobody has an open due, so Repayment would leave them in credit; Just income only records the money.",
+                    when {
+                        due > 0.004 -> buildString {
+                            append("Money from $names. Repayment settles ${inr(due)} of open dues")
+                            if (owedNames.isNotBlank()) append(", and leaves $owedNames unchanged because you owe them")
+                            append("; Just income records the money without changing any balance.")
+                        }
+                        incomePlan.youOwe.isNotEmpty() ->
+                            "Money from $names, but you owe $owedNames. Repayment would add to that debt, so it is not offered; use People → Lend to pay them. Just income only records the money."
+                        else ->
+                            "Money from $names. Nobody has an open due, so Repayment would leave them in credit; Just income only records the money."
+                    },
                     color = L.muted, fontSize = 14.sp, lineHeight = 20.sp
                 )
             },
             confirmButton = {
-                TextButton({ incomeSettle = true; incomeKindAnswered = true; askIncomeKind = false }) {
-                    Text("Repayment", color = L.accent)
+                TextButton(
+                    { incomeSettle = true; incomeKindAnswered = true; askIncomeKind = false },
+                    enabled = !incomePlan.blocked
+                ) {
+                    Text("Repayment", color = if (incomePlan.blocked) L.muted else L.accent)
                 }
             },
             dismissButton = {
