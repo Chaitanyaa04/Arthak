@@ -384,6 +384,19 @@ class Repository(private val db: AppDatabase) {
         closePrompts(rows.firstOrNull()?.takeIf { it.id == 0L }, pendingId)
     }
 
+    /**
+     * Repayments recorded from the entry sheet go through settlePerson, so an open group or trip
+     * debt closes exactly like it does from People → Repaid. One row per person keeps the money
+     * trail honest when a friend pays for more than their own share.
+     */
+    suspend fun saveSettlements(rows: List<Txn>, removeIds: List<Long>, pendingId: Long): List<Long> = db.withTransaction {
+        removeIds.distinct().filter { it != 0L && rows.none { r -> r.id == it } }.forEach { id ->
+            d.txnById(id)?.let { delete(it) }
+        }
+        rows.forEach { settlePerson(it) }
+        closePrompts(rows.firstOrNull()?.takeIf { it.id == 0L }, pendingId)
+    }
+
     /** Creates every repeating transaction that has come due (catches up if the app wasn't opened). */
     suspend fun materializeDue(): Int = db.withTransaction {
         val td = today()
@@ -509,6 +522,13 @@ class Repository(private val db: AppDatabase) {
         d.allDeletedTxns().forEach { item ->
             val sp = parseSplit(item.items)
             if (sp != null && id in sp.shares) d.updateDeletedTxn(item.copy(items = attachSplit(item.items, sp.copy(shares = sp.shares - id))))
+        }
+        // Income rows name people in the same JSON column; a removed person must not linger there.
+        d.allTxns().forEach { t ->
+            if (id in incomePeople(t.items)) d.update(t.copy(items = detachIncomePerson(t.items, id)))
+        }
+        d.allDeletedTxns().forEach { item ->
+            if (id in incomePeople(item.items)) d.updateDeletedTxn(item.copy(items = detachIncomePerson(item.items, id)))
         }
         d.detachPerson(id)
         d.detachDeletedPerson(id)

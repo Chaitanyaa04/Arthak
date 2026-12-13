@@ -27,4 +27,32 @@ object PeopleMath {
             }
         }
     }
+
+    /**
+     * Splits one receipt across the people it settles. Open dues are the weights, so a friend
+     * paying two shares clears both in the right proportion. With nothing owed the money is
+     * spread evenly. The returned amounts always add up to the receipt.
+     */
+    fun repaymentSplit(amount: Double, dues: Map<Long, Double>): Map<Long, Double> {
+        if (amount <= 0.0 || dues.isEmpty()) return emptyMap()
+        val ids = dues.keys.sorted()
+        val weights = ids.associateWith { dues.getValue(it).coerceAtLeast(0.0) }
+        val total = weights.values.sum()
+        val out = linkedMapOf<Long, Double>()
+        if (total <= 0.005) {
+            val each = round2(amount / ids.size)
+            ids.forEachIndexed { i, id ->
+                out[id] = if (i == ids.lastIndex) round2(amount - each * (ids.size - 1)) else each
+            }
+            return out
+        }
+        var left = amount
+        ids.forEachIndexed { i, id ->
+            val share = if (i == ids.lastIndex) round2(left)
+            else round2(amount * weights.getValue(id) / total)
+            out[id] = share.coerceAtLeast(0.0)
+            left = round2(left - out.getValue(id))
+        }
+        return out
+    }
 }

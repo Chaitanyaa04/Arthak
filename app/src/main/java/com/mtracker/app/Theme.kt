@@ -243,9 +243,14 @@ fun Hairline(modifier: Modifier = Modifier) =
 fun DayDivider(modifier: Modifier = Modifier) =
     Box(modifier.fillMaxWidth().height(1.dp).background(L.muted.copy(alpha = 0.45f)))
 
+/** Soft lift for day bands: clearly a strip, never a flat white block. */
+private const val DAY_BAND_ALPHA = 0.80f
+
 /**
- * The one day band used above every transaction list in the app. It reads as a divider, not a
- * strip glued to the rows: air above, an inset hairline, then the caps date and the day's net.
+ * The one day band used above every transaction list in the app: a quiet full-width strip with
+ * the date on the left and the day's net on the right. The translucent surface keeps it in the
+ * same family as the cards in every theme, and one hairline below keeps it defined on a page
+ * that is already nearly white.
  */
 @Composable
 fun DayHeaderRow(
@@ -253,23 +258,19 @@ fun DayHeaderRow(
     pad: androidx.compose.ui.unit.Dp = 24.dp, modifier: Modifier = Modifier
 ) {
     Column(modifier.fillMaxWidth()) {
-        Spacer(Modifier.height(14.dp))
-        Box(
-            Modifier.fillMaxWidth().padding(horizontal = pad)
-                .height(1.dp).background(L.border.copy(alpha = 0.7f))
-        )
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 9.dp),
+            Modifier.fillMaxWidth().background(L.surface.copy(alpha = DAY_BAND_ALPHA))
+                .padding(horizontal = pad, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                dayHeading(dateMs).uppercase(), color = L.muted, fontSize = 10.sp,
-                fontWeight = FontWeight.Medium, letterSpacing = 1.1.sp
+                dayHeading(dateMs), color = L.text, fontSize = 11.sp,
+                fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp
             )
             Spacer(Modifier.weight(1f))
             if (net != 0.0) Num(balanceText(net, paren), size = 11.sp, color = balanceColor(net))
         }
-        Spacer(Modifier.height(2.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(L.border.copy(alpha = 0.5f)))
     }
 }
 

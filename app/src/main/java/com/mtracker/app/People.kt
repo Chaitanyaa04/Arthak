@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -131,6 +132,42 @@ data class GroupDraft(
     val date: Long
 )
 
+/**
+ * A frozen card for rare people: the same shell as a person card, one shade lifted, so the
+ * main grid can scroll while this stays put. Tapping opens the full list.
+ */
+@Composable
+private fun MiscDock(
+    count: Int, net: Double, netText: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        modifier.fillMaxWidth().clip(shape).background(L.raised)
+            .border(1.dp, L.border.copy(alpha = 0.9f), shape)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(42.dp).clip(CircleShape).background(L.surface)
+                .border(1.dp, L.border, CircleShape),
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Rounded.MoreHoriz, null, tint = L.muted, modifier = Modifier.size(22.dp)) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(MISC_RELATION, color = L.text, fontSize = 15.sp, maxLines = 1)
+            Text(
+                "$count ${if (count == 1) "person" else "people"} · kept out of the grid",
+                color = L.muted, fontSize = 11.sp, maxLines = 1
+            )
+        }
+        val tone = if (net > 0.004) L.green else if (net < -0.004) L.red else L.muted
+        Num(netText, size = 12.sp, color = tone)
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.size(18.dp))
+    }
+}
+
 @Composable
 fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
     val people by vm.persons.collectAsState()
@@ -169,96 +206,85 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
     if (person == null) {
         val toGet = bal.values.filter { it > 0 }.sum()
         val toPay = -bal.values.filter { it < 0 }.sum()
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 104.dp),
-            modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.fillMaxWidth().padding(8.dp, 0.dp, 8.dp, 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column { Cap("You’ll get"); Spacer(Modifier.height(6.dp)); Num(m(inr(toGet)), size = 30.sp, weight = FontWeight.Light, color = L.green) }
-                    Column { Cap("You owe"); Spacer(Modifier.height(6.dp)); Num(m(inr(toPay)), size = 30.sp, weight = FontWeight.Light, color = if (toPay > 0) L.red else L.text) }
+        Column(modifier.fillMaxSize()) {
+            // The people grid scrolls; the Miscellaneous card stays frozen at the bottom.
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 104.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.fillMaxWidth().padding(8.dp, 0.dp, 8.dp, 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column { Cap("You’ll get"); Spacer(Modifier.height(6.dp)); Num(m(inr(toGet)), size = 30.sp, weight = FontWeight.Light, color = L.green) }
+                        Column { Cap("You owe"); Spacer(Modifier.height(6.dp)); Num(m(inr(toPay)), size = 30.sp, weight = FontWeight.Light, color = if (toPay > 0) L.red else L.text) }
+                    }
                 }
-            }
-            if (groups.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    Cap("Groups", Modifier.padding(8.dp, 0.dp, 8.dp, 8.dp), color = L.text)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        groups.forEach { g ->
-                            val open = openByGroup[g.id].orEmpty()
-                            val toYou = open.filter { it.toPersonId == 0L }.sumOf { it.amount }
-                            val owe = open.filter { it.fromPersonId == 0L }.sumOf { it.amount }
-                            val tone = if (toYou > 0.004) L.green else if (owe > 0.004) L.red else L.muted
-                            val line = when {
-                                toYou > 0.004 -> "you get ${inr(toYou)}"
-                                owe > 0.004 -> "you owe ${inr(owe)}"
-                                else -> "all settled"
-                            }
-                            val count = membersByGroup[g.id] ?: 0
-                            Column(
-                                Modifier.width(158.dp).clip(RoundedCornerShape(18.dp)).background(L.surface)
-                                    .border(1.dp, L.border, RoundedCornerShape(18.dp))
-                                    .clickable { openGroupId = g.id; groupSettleError = "" }.padding(14.dp)
-                            ) {
-                                Text(g.name, color = L.text, fontSize = 15.sp, maxLines = 1)
-                                Spacer(Modifier.height(6.dp))
-                                Num(m(line), size = 12.sp, color = tone)
-                                Spacer(Modifier.height(6.dp))
-                                Text("$count people · ${open.size} open", color = L.muted, fontSize = 12.sp, maxLines = 1)
+                if (groups.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Cap("Groups", Modifier.padding(8.dp, 0.dp, 8.dp, 8.dp), color = L.text)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            groups.forEach { g ->
+                                val open = openByGroup[g.id].orEmpty()
+                                val toYou = open.filter { it.toPersonId == 0L }.sumOf { it.amount }
+                                val owe = open.filter { it.fromPersonId == 0L }.sumOf { it.amount }
+                                val tone = if (toYou > 0.004) L.green else if (owe > 0.004) L.red else L.muted
+                                val line = when {
+                                    toYou > 0.004 -> "you get ${inr(toYou)}"
+                                    owe > 0.004 -> "you owe ${inr(owe)}"
+                                    else -> "all settled"
+                                }
+                                val count = membersByGroup[g.id] ?: 0
+                                Column(
+                                    Modifier.width(158.dp).clip(RoundedCornerShape(18.dp)).background(L.surface)
+                                        .border(1.dp, L.border, RoundedCornerShape(18.dp))
+                                        .clickable { openGroupId = g.id; groupSettleError = "" }.padding(14.dp)
+                                ) {
+                                    Text(g.name, color = L.text, fontSize = 15.sp, maxLines = 1)
+                                    Spacer(Modifier.height(6.dp))
+                                    Num(m(line), size = 12.sp, color = tone)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("$count people · ${open.size} open", color = L.muted, fontSize = 12.sp, maxLines = 1)
+                                }
                             }
                         }
                     }
                 }
-            }
-            if (people.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Text("Split a bill, lend money, or buy something for a friend. Add someone to start.",
-                    color = L.muted, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.padding(8.dp, 4.dp, 8.dp, 12.dp))
-            }
-            items(mainPeople, key = { it.id }) { p ->
-                val b = bal[p.id] ?: 0.0
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(L.surface)
-                        .border(1.dp, L.border, RoundedCornerShape(20.dp))
-                        .clickable { openId = p.id }.padding(12.dp, 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Avatar(p.name, p.photoUri, 50)
-                    Spacer(Modifier.height(12.dp))
-                    Text(p.name, color = L.text, fontSize = 15.sp, maxLines = 1)
-                    Spacer(Modifier.height(4.dp))
-                    val tone = if (b > 0.004) L.green else if (b < -0.004) L.red else L.muted
-                    Num(m(shortBalance(b)), size = 12.sp, color = tone)
+                if (people.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("Split a bill, lend money, or buy something for a friend. Add someone to start.",
+                        color = L.muted, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.padding(8.dp, 4.dp, 8.dp, 12.dp))
+                }
+                items(mainPeople, key = { it.id }) { p ->
+                    val b = bal[p.id] ?: 0.0
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(L.surface)
+                            .border(1.dp, L.border, RoundedCornerShape(20.dp))
+                            .clickable { openId = p.id }.padding(12.dp, 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Avatar(p.name, p.photoUri, 50)
+                        Spacer(Modifier.height(12.dp))
+                        Text(p.name, color = L.text, fontSize = 15.sp, maxLines = 1)
+                        Spacer(Modifier.height(4.dp))
+                        val tone = if (b > 0.004) L.green else if (b < -0.004) L.red else L.muted
+                        Num(m(shortBalance(b)), size = 12.sp, color = tone)
+                    }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.fillMaxWidth().padding(8.dp, 6.dp, 8.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MonoButton("+ Add person", { adding = true }, Modifier.weight(1f), filled = false)
+                        MonoButton("⋯", { rare = true }, Modifier.width(58.dp), filled = false)
+                    }
                 }
             }
-            if (miscPeople.isNotEmpty()) item(key = "misc") {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(L.surface)
-                        .border(1.dp, L.border, RoundedCornerShape(20.dp))
-                        .clickable { miscOpen = true }.padding(12.dp, 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        Modifier.size(50.dp).clip(CircleShape).background(L.bg)
-                            .border(1.dp, L.border, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Rounded.MoreHoriz, null, tint = L.muted, modifier = Modifier.size(26.dp)) }
-                    Spacer(Modifier.height(12.dp))
-                    Text(MISC_RELATION, color = L.text, fontSize = 15.sp, maxLines = 1)
-                    Spacer(Modifier.height(4.dp))
-                    val tone = if (miscNet > 0.004) L.green else if (miscNet < -0.004) L.red else L.muted
-                    Num(m(shortBalance(miscNet)), size = 12.sp, color = tone)
-                    Spacer(Modifier.height(2.dp))
-                    Text("${miscPeople.size} people", color = L.muted, fontSize = 11.sp, maxLines = 1)
-                }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(Modifier.fillMaxWidth().padding(8.dp, 6.dp, 8.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MonoButton("+ Add person", { adding = true }, Modifier.weight(1f), filled = false)
-                    MonoButton("⋯", { rare = true }, Modifier.width(58.dp), filled = false)
-                }
-            }
+            if (miscPeople.isNotEmpty()) MiscDock(
+                count = miscPeople.size,
+                net = miscNet,
+                netText = m(shortBalance(miscNet)),
+                onClick = { miscOpen = true },
+                modifier = Modifier.padding(16.dp, 6.dp, 16.dp, 10.dp)
+            )
         }
     } else {
         val b = bal[person.id] ?: 0.0
@@ -342,6 +368,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                             t.type == "EXPENSE" && t.owed >= t.amount - 0.005 && t.owed > 0 -> " · you covered ${inr(t.amount)}"
                             t.type == "EXPENSE" && t.owed > 0 -> " · bill ${inr(t.amount)} split"
                             t.type == "EXPENSE" -> " · note only (${inr(t.amount)})"
+                            t.type == "INCOME" -> " · income received · no dues"
                             t.note.isNotBlank() -> " · ${t.note}"
                             else -> ""
                         }

@@ -267,6 +267,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     val tags by vm.tags.collectAsState()
     val entryLayouts by vm.prefs.entryLayouts.collectAsState()
     val people by vm.persons.collectAsState()
+    val personBalances by vm.personBalances.collectAsState()
     val groups by vm.groups.collectAsState()
     val groupMembers by vm.groupMembers.collectAsState()
     val trips by vm.trips.collectAsState()
@@ -441,17 +442,19 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                 AddEditTransactionSheet(
                     d, accs, heads, usage, recents = recents, merchantNames = merchants,
                     allTags = tags, layouts = entryLayouts, lookup = { vm.lookup(it) },
-                    people = people, groups = groups, groupMembers = groupMembers, trips = trips,
+                    people = people, personBalances = personBalances,
+                    groups = groups, groupMembers = groupMembers, trips = trips,
                     lastTrip = { vm.lastTrip() }, places = { vm.places() }, routes = { vm.usualRoutes() },
                     onAddPerson = { n, cb -> vm.addPerson(n, cb) },
                     onAddHead = { n, k, ic -> vm.addHead(n, k, ic) },
                     onDelete = { tx -> deleteTxn(tx) },
                     onDismiss = { vm.draft.value = null },
-                    onSave = { rows, r ->
+                    onSave = { rows, r, settle ->
                         // A normal edit can also stop reusing its original row (person changed / Just me),
                         // so every original id must be eligible for recycling, not only split rows.
                         val remove = (d.splitRows.map { it.id } + d.id).filter { it != 0L }.distinct()
-                        vm.saveRows(rows, remove, r, d.pendingId)
+                        if (settle) vm.saveSettlements(rows, remove, d.pendingId)
+                        else vm.saveRows(rows, remove, r, d.pendingId)
                     }
                 )
             }

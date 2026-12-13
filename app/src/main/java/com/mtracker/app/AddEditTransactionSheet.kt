@@ -128,6 +128,141 @@ private fun ForPersonRow(
     }
 }
 
+/** A calm summary of who is behind an income entry. It never implies a due. */
+@Composable
+private fun IncomeSummaryRow(
+    people: List<Person>, selected: Set<Long>, payer: Long, settle: Boolean, onClick: () -> Unit
+) {
+    val chosen = people.filter { it.id in selected }
+    val title = when {
+        chosen.isEmpty() -> "From person"
+        chosen.size == 1 -> chosen.first().name
+        else -> "${chosen.first().name} +${chosen.size - 1}"
+    }
+    val payerName = chosen.firstOrNull { it.id == payer }?.name ?: chosen.firstOrNull()?.name.orEmpty()
+    val context = when {
+        chosen.isEmpty() -> "Optional · tap to add who paid"
+        settle -> "Repayment · settles what they owe"
+        else -> "$payerName paid · no dues"
+    }
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).tactile(onClick)
+            .background(L.bg)
+            .border(1.dp, if (chosen.isEmpty()) L.border else L.accent.copy(alpha = 0.55f), shape)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(L.surface)
+                .border(1.dp, if (chosen.isEmpty()) L.border else L.accent, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            val first = chosen.firstOrNull()
+            if (first != null) Avatar(first.name, first.photoUri, 32)
+            else Icon(Icons.Rounded.Person, null, tint = L.muted, modifier = Modifier.size(21.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = L.text, fontSize = 15.sp, maxLines = 1)
+            Text(context, color = L.muted, fontSize = 12.sp, maxLines = 1)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun IncomePersonRow(
+    name: String, photo: String, selected: Boolean, paid: Boolean, onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick)
+            .background(if (selected) L.accent.copy(alpha = 0.12f) else L.bg)
+            .border(1.dp, if (selected) L.accent.copy(alpha = 0.55f) else L.border, shape)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Avatar(name, photo, 34)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, color = L.text, fontSize = 15.sp, maxLines = 1)
+            Text(
+                if (paid) "Paid for the others" else if (selected) "Included · no dues" else "Tap to include",
+                color = if (selected) L.accent else L.muted, fontSize = 12.sp, maxLines = 1
+            )
+        }
+        Box(
+            Modifier.size(32.dp).clip(CircleShape)
+                .background(if (selected) L.accent else L.surface)
+                .border(1.dp, if (selected) L.accent else L.border, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(if (selected) "−" else "+", color = if (selected) L.onAccent else L.text, fontSize = 17.sp)
+        }
+    }
+}
+
+/**
+ * One people directory for income too. Nobody owes anything from this sheet; if two people are
+ * involved, the payer is marked so the receipt is attributed once.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun IncomePeopleSheet(
+    people: List<Person>, selected: Set<Long>, payer: Long,
+    onToggle: (Long) -> Unit, onPayer: (Long) -> Unit,
+    onAddPerson: () -> Unit, onDone: () -> Unit, onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = L.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
+    ) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Column(
+                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("From person", color = L.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Optional. No dues are created.", color = L.muted, fontSize = 12.sp)
+                    }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close", tint = L.muted) }
+                }
+                if (people.isEmpty()) Text("No people yet. Add someone below.", color = L.muted, fontSize = 13.sp)
+                people.forEach { p ->
+                    val isSel = p.id in selected
+                    IncomePersonRow(
+                        name = p.name, photo = p.photoUri, selected = isSel,
+                        paid = isSel && selected.size > 1 && p.id == payer,
+                        onClick = { onToggle(p.id) }
+                    )
+                }
+                if (selected.size > 1) {
+                    Cap("Who paid", color = L.text)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        people.filter { it.id in selected }.forEach { p -> Chip(p.name, p.id == payer) { onPayer(p.id) } }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onAddPerson).padding(vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) { Text("+ Add person", color = L.text, fontSize = 14.sp) }
+            }
+            Spacer(Modifier.height(12.dp))
+            MonoButton("Done", onDone, Modifier.fillMaxWidth())
+        }
+    }
+}
+
 /** A focused chooser: one decision at a time, big targets, no ticks, thumb-friendly actions. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -491,10 +626,11 @@ fun AddEditTransactionSheet(
     d: Draft, accounts: List<Account>, heads: List<Category>, usage: Map<String, Int>,
     recents: List<Txn>, merchantNames: List<String>, allTags: List<String>, lookup: (String) -> Txn?,
     layouts: Map<String, EntryLayout> = EntryForm.decodeAll(null),
-    people: List<Person>, groups: List<OccasionGroup>, groupMembers: List<GroupMember>, trips: List<Trip>,
+    people: List<Person>, personBalances: Map<Long, Double> = emptyMap(),
+    groups: List<OccasionGroup>, groupMembers: List<GroupMember>, trips: List<Trip>,
     lastTrip: () -> Txn?, places: () -> List<String>, routes: () -> List<Pair<String, String>>,
     onAddPerson: (String, (Long) -> Unit) -> Unit,
-    onAddHead: (String, String, String) -> Unit, onDelete: (Txn) -> Unit, onDismiss: () -> Unit, onSave: (List<Txn>, String) -> Unit
+    onAddHead: (String, String, String) -> Unit, onDelete: (Txn) -> Unit, onDismiss: () -> Unit, onSave: (List<Txn>, String, Boolean) -> Unit
 ) {
     val isNew = d.id == 0L
     // The draft is remembered through rotation and process death, so scrolling or a rebuild
@@ -519,7 +655,9 @@ fun AddEditTransactionSheet(
     // Old zero-owed person rows were "note only" entries; keep that meaning when they are edited.
     val legacyNoteOnly = d.type == "EXPENSE" && d.personId != 0L && d.owed <= 0.0 && parseSplit(d.items) == null
     val initialShares = d.splitShares.ifEmpty {
-        if (d.personId != 0L && d.personId in livePeople) mapOf(d.personId to d.owed.coerceAtLeast(0.0)) else emptyMap()
+        // Income names people in its own picker; it must not seed the expense split fields.
+        if (d.type != "INCOME" && d.personId != 0L && d.personId in livePeople)
+            mapOf(d.personId to d.owed.coerceAtLeast(0.0)) else emptyMap()
     }.filterKeys { it == 0L || it in livePeople }   // removed people never come back from old metadata
     var peopleSel by remember { mutableStateOf(initialShares.keys.filter { it != 0L }.toSet()) }
     var shares by remember { mutableStateOf(initialShares.mapValues { fmtAmt(it.value) }) }
@@ -533,6 +671,18 @@ fun AddEditTransactionSheet(
         )
     }
     val noteOnly = forMode == ForMode.NOTE
+    // Income names the people behind the money too; this selection never creates a due.
+    val initialIncome = remember(d.id) {
+        (incomePeople(d.items) + listOfNotNull(d.personId.takeIf { d.type == "INCOME" && it != 0L }))
+            .filter { it in livePeople }.distinct()
+    }
+    var incomePeopleSel by remember { mutableStateOf(initialIncome.toSet()) }
+    var incomePayerId by remember { mutableLongStateOf(if (d.type == "INCOME") d.personId else 0L) }
+    var incomeSettle by rememberSaveable(d.id) { mutableStateOf(false) }
+    var showIncomePeople by remember { mutableStateOf(false) }
+    var askIncomeKind by remember { mutableStateOf(false) }
+    var incomeKindAnswered by remember { mutableStateOf(d.type == "INCOME" && initialIncome.isNotEmpty()) }
+    val incomePayer = incomePayerId.takeIf { it in incomePeopleSel } ?: incomePeopleSel.firstOrNull() ?: 0L
     var tripId by rememberSaveable(d.id) { mutableLongStateOf(d.tripId) }
     var addingPerson by remember { mutableStateOf(false) }
     val parsed = remember { if (d.items.isNotBlank()) parseItems(d.items) else emptyList<LineItem>() to emptyList<Adj>() }
@@ -558,13 +708,14 @@ fun AddEditTransactionSheet(
     val dirty = if (isNew) {
         amount.isNotBlank() || merchant.isNotBlank() || note.isNotBlank() || category.isNotBlank() ||
             tag.isNotBlank() || routeFrom.isNotBlank() || routeTo.isNotBlank() || itemized ||
-            peopleSel.isNotEmpty() || date != d.date ||
+            peopleSel.isNotEmpty() || incomePeopleSel.isNotEmpty() || date != d.date ||
             adjs.any { it.label.isNotBlank() || it.amount.isNotBlank() }
     } else {
         type != d.type || amount != d.amount || merchant != d.merchant || note != d.note ||
             date != d.date || category != d.category || accId != d.accountId || toId != d.toAccountId ||
             tag != d.tag || exclude != d.exclude || repeat != d.repeat || routeFrom != d.routeFrom ||
             routeTo != d.routeTo || peopleSel != initialPicked ||
+            incomePeopleSel != initialIncome.toSet() || incomeSettle ||
             shares != initialShares.filterKeys { it != 0L }.mapValues { fmtAmt(it.value) }
     }
 
@@ -634,11 +785,19 @@ fun AddEditTransactionSheet(
         items.clear(); items.addAll(bill.first.ifEmpty { listOf(LineItem(), LineItem()) })
         adjs.clear(); adjs.addAll(bill.second)
         itemized = bill.first.isNotEmpty()
-        val oldShares = (sp?.shares ?: if (t.personId != 0L && t.personId in livePeople)
+        val oldShares = (sp?.shares ?: if (t.type != "INCOME" && t.personId != 0L && t.personId in livePeople)
             mapOf(t.personId to t.owed.coerceAtLeast(0.0)) else emptyMap())
             .filterKeys { it == 0L || it in livePeople }
         peopleSel = oldShares.keys.filter { it != 0L }.toSet()
         shares = oldShares.mapValues { fmtAmt(it.value) }
+        // Filling from an income row restores who was behind the money; no due is implied.
+        if (t.type == "INCOME") {
+            incomePeopleSel = (incomePeople(t.items) + listOfNotNull(t.personId.takeIf { it != 0L }))
+                .filter { it in livePeople }.toSet()
+            incomePayerId = t.personId
+            incomeSettle = false
+            incomeKindAnswered = incomePeopleSel.isNotEmpty()
+        }
         forMode = when {
             peopleSel.isEmpty() -> ForMode.ME
             sp?.noteOnly == true || (sp == null && t.type == "EXPENSE" && t.personId != 0L && t.owed <= 0.0) -> ForMode.NOTE
@@ -853,6 +1012,31 @@ fun AddEditTransactionSheet(
         }
     }
 
+    val incomeField: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CapInfo(
+                "From person",
+                "Optional. Names the people behind this income; it never creates a due.",
+                color = L.text
+            )
+            IncomeSummaryRow(
+                people = people, selected = incomePeopleSel, payer = incomePayer,
+                settle = incomeSettle, onClick = { showIncomePeople = true }
+            )
+            if (incomePeopleSel.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("Repayment", incomeSettle) { incomeSettle = true }
+                    Chip("Just income", !incomeSettle) { incomeSettle = false }
+                }
+                Text(
+                    if (incomeSettle) "Settles what they owe you, one row per person."
+                    else "Records money received. Balances stay unchanged.",
+                    color = L.muted, fontSize = 12.sp
+                )
+            }
+        }
+    }
+
     val tagField: @Composable () -> Unit = {
         if (type != "TRANSFER") EntryChoiceRow(
             "Tag", if (tag.isBlank()) "Add a tag" else "#$tag"
@@ -969,6 +1153,8 @@ fun AddEditTransactionSheet(
 
             // ---- fields follow the saved order: Show stays on the sheet, More is grouped below.
             mainFields.forEach { key -> renderers[key]?.invoke() }
+            // Income always offers the people link, even when a saved layout keeps FOR hidden.
+            if (type == "INCOME") incomeField()
 
             if (neededFields.isNotEmpty()) {
                 val needShape = RoundedCornerShape(16.dp)
@@ -1040,12 +1226,32 @@ fun AddEditTransactionSheet(
 
             MonoButton(if (totalValue != null && totalValue > 0) "Save · ${inr(totalValue)}" else "Save", {
                 val v = totalValue
+                val settleMode = type == "INCOME" && incomeSettle && incomePeopleSel.isNotEmpty()
                 when {
                     v == null || v <= 0 -> error = "Enter an amount first"
-                    type != "TRANSFER" && category.isBlank() -> error = "Choose a head"
+                    type != "TRANSFER" && !settleMode && category.isBlank() -> error = "Choose a head"
                     accId == 0L -> error = "Pick an account"
                     type == "TRANSFER" && (toId == 0L || toId == accId) -> error = "Pick two different accounts"
-                    splitError.isNotBlank() -> error = splitError
+                    splitError.isNotBlank() && !settleMode -> error = splitError
+                    // A repayment is a people settlement, so it closes group/trip dues like People → Repaid.
+                    settleMode -> {
+                        val dues = incomePeopleSel.associateWith { (personBalances[it] ?: 0.0).coerceAtLeast(0.0) }
+                        val alloc = PeopleMath.repaymentSplit(round2(v), dues)
+                        val payerName = people.firstOrNull { it.id == incomePayer }?.name.orEmpty()
+                        val rows = incomePeopleSel.sorted().mapNotNull { pid ->
+                            val part = round2(alloc[pid] ?: 0.0)
+                            if (part <= 0.0) null else Txn(
+                                id = 0L, type = "PERSON_IN", amount = part,
+                                note = buildList {
+                                    if (note.isNotBlank()) add(note.trim())
+                                    if (pid != incomePayer && payerName.isNotBlank()) add("Paid by $payerName")
+                                }.joinToString(" · "),
+                                date = date, category = "People", accountId = accId,
+                                personId = pid, owed = -part, createdAt = d.createdAt
+                            )
+                        }
+                        if (rows.isEmpty()) error = "Enter an amount first" else onSave(rows, "NEVER", true)
+                    }
                     else -> {
                         val splitOn = type == "EXPENSE" && peopleSel.isNotEmpty()
                         // Note-only keeps the people but deliberately stores zero dues.
@@ -1062,6 +1268,10 @@ fun AddEditTransactionSheet(
                                 supersedes = previousGroupId
                             ) else null
                         )
+                        // Income names the people behind the money in the same JSON column; the
+                        // payer is personId, everyone else is only a link. No dues are created.
+                        val linked = if (type == "INCOME") incomePeopleSel.toList() else emptyList()
+                        val packedWithPeople = if (linked.isEmpty()) packed else attachIncomePeople(packed, linked)
                         // One bill, one ledger row. Editing an old multi-row split reuses its "you" row
                         // when there is one; the obsolete siblings are retired by the caller.
                         val keepId = d.splitRows.firstOrNull { it.personId == 0L }?.id
@@ -1072,13 +1282,13 @@ fun AddEditTransactionSheet(
                             category = if (type == "TRANSFER") "Transfer" else category,
                             accountId = accId, toAccountId = if (type == "TRANSFER") toId else null,
                             tag = tag.trim(), excludeFromBudget = exclude && type == "EXPENSE",
-                            personId = 0L, owed = 0.0,
+                            personId = if (type == "INCOME") incomePayer else 0L, owed = 0.0,
                             routeFrom = if (showTrip) routeFrom.trim() else "", routeTo = if (showTrip) routeTo.trim() else "",
-                            items = packed, tripId = if (type == "TRANSFER") 0L else tripId,
+                            items = packedWithPeople, tripId = if (type == "TRANSFER") 0L else tripId,
                             createdAt = d.createdAt
                         )
                         // Repeating rows are single-row templates; never turn a split into one row later.
-                        onSave(listOf(row), if (isNew && !splitOn) repeat else "NEVER")
+                        onSave(listOf(row), if (isNew && !splitOn) repeat else "NEVER", false)
                     }
                 }
             }, Modifier.fillMaxWidth())
@@ -1102,6 +1312,52 @@ fun AddEditTransactionSheet(
             TextButton({ confirmExit = false }) { Text("Keep editing", color = L.text) }
         }
     )
+
+    if (showIncomePeople) IncomePeopleSheet(
+        people = people, selected = incomePeopleSel, payer = incomePayer,
+        onToggle = { id ->
+            incomePeopleSel = if (id in incomePeopleSel) incomePeopleSel - id else incomePeopleSel + id
+            if (incomePeopleSel.isEmpty()) { incomeSettle = false; incomePayerId = 0L; incomeKindAnswered = false }
+        },
+        onPayer = { incomePayerId = it },
+        onAddPerson = { showIncomePeople = false; addingPerson = true },
+        onDone = {
+            showIncomePeople = false
+            if (incomePeopleSel.isEmpty()) incomeSettle = false
+            else if (!incomeKindAnswered) askIncomeKind = true
+        },
+        onDismiss = { showIncomePeople = false }
+    )
+
+    if (askIncomeKind) {
+        val names = people.filter { it.id in incomePeopleSel }.joinToString(", ") { it.name }
+        val due = incomePeopleSel.sumOf { (personBalances[it] ?: 0.0).coerceAtLeast(0.0) }
+        AlertDialog(
+            onDismissRequest = { askIncomeKind = false; incomeKindAnswered = true },
+            containerColor = L.surface,
+            shape = RoundedCornerShape(14.dp),
+            title = { Text("Repayment or income?", color = L.text, fontSize = 18.sp) },
+            text = {
+                Text(
+                    if (due > 0.004)
+                        "Money from $names. Repayment settles ${inr(due)} of open dues; Just income records the money without changing any balance."
+                    else
+                        "Money from $names. Nobody has an open due, so Repayment would leave them in credit; Just income only records the money.",
+                    color = L.muted, fontSize = 14.sp, lineHeight = 20.sp
+                )
+            },
+            confirmButton = {
+                TextButton({ incomeSettle = true; incomeKindAnswered = true; askIncomeKind = false }) {
+                    Text("Repayment", color = L.accent)
+                }
+            },
+            dismissButton = {
+                TextButton({ incomeSettle = false; incomeKindAnswered = true; askIncomeKind = false }) {
+                    Text("Just income", color = L.text)
+                }
+            }
+        )
+    }
 
     if (addingPerson) {
         var nm by remember { mutableStateOf("") }

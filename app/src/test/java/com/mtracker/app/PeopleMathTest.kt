@@ -109,4 +109,33 @@ class PeopleMathTest {
         assertFalse(old.noteOnly)
         assertEquals(0L, old.supersedes)
     }
+
+    @Test
+    fun repaymentSplitFollowsOpenDuesAndKeepsTheReceiptTotal() {
+        val alloc = PeopleMath.repaymentSplit(150.0, mapOf(1L to 100.0, 2L to 100.0))
+        assertEquals(75.0, alloc.getValue(1L))
+        assertEquals(75.0, alloc.getValue(2L))
+        assertEquals(150.0, alloc.values.sum(), 0.001)
+    }
+
+    @Test
+    fun repaymentSplitGivesTheRestToTheLastPersonWhenDuesDoNotDivide() {
+        val alloc = PeopleMath.repaymentSplit(100.0, mapOf(1L to 1.0, 2L to 1.0, 3L to 1.0))
+        assertEquals(100.0, alloc.values.sum(), 0.001)
+        assertEquals(3, alloc.size)
+    }
+
+    @Test
+    fun repaymentSplitSpreadsEvenlyWhenNothingIsOwed() {
+        val alloc = PeopleMath.repaymentSplit(100.0, mapOf(1L to 0.0, 2L to 0.0))
+        assertEquals(50.0, alloc.getValue(1L))
+        assertEquals(50.0, alloc.getValue(2L))
+        assertEquals(100.0, alloc.values.sum(), 0.001)
+    }
+
+    @Test
+    fun repaymentSplitIgnoresEmptyReceiptsAndPeople() {
+        assertTrue(PeopleMath.repaymentSplit(0.0, mapOf(1L to 10.0)).isEmpty())
+        assertTrue(PeopleMath.repaymentSplit(50.0, emptyMap()).isEmpty())
+    }
 }

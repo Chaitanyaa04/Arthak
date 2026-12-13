@@ -342,6 +342,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Repayments typed into the income form settle dues exactly like People → Repaid. */
+    fun saveSettlements(rows: List<Txn>, removeIds: List<Long>, pendingId: Long) = viewModelScope.launch {
+        if (!saving.compareAndSet(false, true)) return@launch
+        try {
+            cancelPrompts(repo.saveSettlements(rows, removeIds, pendingId))
+            draft.value = null
+        } finally {
+            saving.set(false)
+        }
+    }
+
     /** A closed prompt must not leave its notification behind. */
     private fun cancelPrompts(ids: List<Long>) {
         if (ids.isEmpty()) return

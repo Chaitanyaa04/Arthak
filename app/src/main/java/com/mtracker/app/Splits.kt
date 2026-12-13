@@ -72,3 +72,37 @@ fun attachSplit(json: String, split: SplitInfo?): String {
     }
     return if (o.length() == 0) "" else o.toString()
 }
+
+/**
+ * Income can name the people behind it without ever creating a due. The ids live beside any
+ * split data in `items`, so old backups and installed databases keep working with no migration.
+ */
+fun incomePeople(json: String): List<Long> = try {
+    val rows = JSONObject(json).optJSONArray("ip")
+    if (rows == null) emptyList() else buildList {
+        for (i in 0 until rows.length()) {
+            runCatching { rows.getLong(i) }.getOrNull()?.takeIf { it != 0L }?.let { add(it) }
+        }
+    }.distinct()
+} catch (_: Exception) {
+    emptyList()
+}
+
+fun attachIncomePeople(json: String, ids: Collection<Long>): String {
+    val o = try {
+        if (json.isBlank()) JSONObject() else JSONObject(json)
+    } catch (_: Exception) {
+        JSONObject()
+    }
+    val clean = ids.filter { it != 0L }.distinct()
+    if (clean.isEmpty()) o.remove("ip") else {
+        val rows = JSONArray()
+        clean.forEach { rows.put(it) }
+        o.put("ip", rows)
+    }
+    return if (o.length() == 0) "" else o.toString()
+}
+
+/** Removing a person must also unlink them from income rows, never just from personId. */
+fun detachIncomePerson(json: String, id: Long): String =
+    attachIncomePeople(json, incomePeople(json).filter { it != id })
