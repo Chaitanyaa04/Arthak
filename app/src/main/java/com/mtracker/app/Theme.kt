@@ -243,34 +243,51 @@ fun Hairline(modifier: Modifier = Modifier) =
 fun DayDivider(modifier: Modifier = Modifier) =
     Box(modifier.fillMaxWidth().height(1.dp).background(L.muted.copy(alpha = 0.45f)))
 
-/** Soft lift for day bands: clearly a strip, never a flat white block. */
-private const val DAY_BAND_ALPHA = 0.80f
+/**
+ * The right-hand day total. A fixed width and the tiny caption keep every day's figure in the
+ * same column, so it can never be mistaken for another transaction amount in the list below.
+ */
+@Composable
+fun DayNetColumn(net: Double, paren: Boolean, caption: String = "Day net") {
+    Column(Modifier.width(92.dp), horizontalAlignment = Alignment.End) {
+        Text(
+            caption.uppercase(), color = L.muted.copy(alpha = 0.8f), fontSize = 9.sp,
+            fontWeight = FontWeight.Medium, letterSpacing = 1.0.sp
+        )
+        Spacer(Modifier.height(2.dp))
+        Num(balanceText(net, paren), size = 13.sp, color = balanceColor(net), weight = FontWeight.Medium)
+    }
+}
 
 /**
- * The one day band used above every transaction list in the app: a quiet full-width strip with
- * the date on the left and the day's net on the right. The translucent surface keeps it in the
- * same family as the cards in every theme, and one hairline below keeps it defined on a page
- * that is already nearly white.
+ * The one day heading used above every transaction list in the app. A soft rounded card keeps it
+ * in the same family as the ledger panels, while the fixed "Day net" column makes it clear that
+ * the figure is the sum of the day, not one more entry.
  */
 @Composable
 fun DayHeaderRow(
     dateMs: Long, net: Double = 0.0, paren: Boolean = false,
     pad: androidx.compose.ui.unit.Dp = 24.dp, modifier: Modifier = Modifier
 ) {
-    Column(modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().background(L.surface.copy(alpha = DAY_BAND_ALPHA))
-                .padding(horizontal = pad, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                dayHeading(dateMs), color = L.text, fontSize = 11.sp,
-                fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp
-            )
-            Spacer(Modifier.weight(1f))
-            if (net != 0.0) Num(balanceText(net, paren), size = 11.sp, color = balanceColor(net))
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(L.border.copy(alpha = 0.5f)))
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier.fillMaxWidth().padding(start = pad, end = pad, top = 4.dp, bottom = 10.dp).clip(shape)
+            .background(Brush.verticalGradient(listOf(L.surface, lerp(L.surface, L.bg, 0.42f))))
+            .border(1.dp, L.border.copy(alpha = 0.75f), shape)
+            .padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.width(3.dp).height(18.dp).clip(RoundedCornerShape(2.dp))
+                .background(L.accent.copy(alpha = 0.9f))
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            dayHeading(dateMs), color = L.text, fontSize = 12.sp,
+            fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp
+        )
+        Spacer(Modifier.weight(1f))
+        DayNetColumn(net, paren)
     }
 }
 

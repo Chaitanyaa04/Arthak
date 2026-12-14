@@ -159,6 +159,10 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
     val usageOk = remember(tick) { Perms.usage(ctx) }
     val notifOk = remember(tick) { Perms.notifications(ctx) }
+    val noticeSeen by vm.prefs.monitorNoticeSeen.collectAsState()
+    var showWatchNotice by rememberSaveable { mutableStateOf(false) }
+    // Set when Continue opened the explainer, so closing it also moves the user forward.
+    var advanceAfterNotice by rememberSaveable { mutableStateOf(false) }
     val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Account?>(null) }
@@ -181,94 +185,112 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(L.bg).statusBarsPadding().navigationBarsPadding().padding(28.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            repeat(last + 1) { i -> Box(Modifier.weight(1f).height(2.dp).background(if (i <= step) L.text else L.border)) }
-        }
-        Spacer(Modifier.height(36.dp))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            AnimatedContent(step, label = "onboarding") { s ->
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    when (s) {
-                        0 -> {
-                            BrandMark(64.dp)
-                            Text("Every rupee, tracked on your phone only.", color = L.text, fontSize = 28.sp, fontWeight = FontWeight.Light, lineHeight = 34.sp)
-                            Text("No account, no cloud, no ads. Internet is used only for app updates.", color = L.muted, fontSize = 15.sp, lineHeight = 22.sp)
-                            Hairline()
-                            Cap("What Arthak is", color = L.text)
-                            Text(
-                                "A private daily ledger for expenses, income, splits and budgets. Built for quick logging — not bank sync, auto-payments or cloud accounts.",
-                                color = L.text, fontSize = 14.sp, lineHeight = 20.sp
-                            )
-                            Hairline()
-                            Cap("Quick walkthrough", color = L.text)
-                            listOf(
-                                "Set your account balances — next step.",
-                                "Tap + to log expense, income or transfer.",
-                                "Budgets shows what is safe to spend today.",
-                                "Optional reminders ask after you pay; you type every amount.",
-                                "Reminders start on; you can opt out."
-                            ).forEachIndexed { i, line ->
-                                Row(Modifier.padding(vertical = 3.dp)) {
-                                    Num("${i + 1}.", size = 14.sp, color = L.muted, modifier = Modifier.width(24.dp))
-                                    Text(line, color = L.text, fontSize = 14.sp, lineHeight = 20.sp)
-                                }
-                            }
-                        }
-                        1 -> {
-                            Cap("Step 2 · Accounts", color = L.text)
-                            Text("Where does your money live?", color = L.text, fontSize = 24.sp, fontWeight = FontWeight.Light)
-                            Text("Tap an account to set its balance. Add your bank, wallets and credit cards.", color = L.muted, fontSize = 14.sp)
-                            Hairline()
-                            accs.forEach { a ->
-                                Row(
-                                    Modifier.fillMaxWidth().clickable { editing = a }.padding(vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(a.name, color = L.text, fontSize = 15.sp)
-                                    Num(inrS(bal[a.id] ?: 0.0))
-                                }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(L.bg).statusBarsPadding().navigationBarsPadding().padding(28.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(last + 1) { i -> Box(Modifier.weight(1f).height(2.dp).background(if (i <= step) L.text else L.border)) }
+            }
+            Spacer(Modifier.height(36.dp))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                AnimatedContent(step, label = "onboarding") { s ->
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        when (s) {
+                            0 -> {
+                                BrandMark(64.dp)
+                                Text("Every rupee, tracked on your phone only.", color = L.text, fontSize = 28.sp, fontWeight = FontWeight.Light, lineHeight = 34.sp)
+                                Text("No account, no cloud, no ads. Internet is used only for app updates.", color = L.muted, fontSize = 15.sp, lineHeight = 22.sp)
                                 Hairline()
+                                Cap("What Arthak is", color = L.text)
+                                Text(
+                                    "A private daily ledger for expenses, income, splits and budgets. Built for quick logging — not bank sync, auto-payments or cloud accounts.",
+                                    color = L.text, fontSize = 14.sp, lineHeight = 20.sp
+                                )
+                                Hairline()
+                                Cap("Quick walkthrough", color = L.text)
+                                listOf(
+                                    "Set your account balances — next step.",
+                                    "Tap + to log expense, income or transfer.",
+                                    "Budgets shows what is safe to spend today.",
+                                    "Optional reminders ask after you pay; you type every amount.",
+                                    "Reminders start on; you can opt out."
+                                ).forEachIndexed { i, line ->
+                                    Row(Modifier.padding(vertical = 3.dp)) {
+                                        Num("${i + 1}.", size = 14.sp, color = L.muted, modifier = Modifier.width(24.dp))
+                                        Text(line, color = L.text, fontSize = 14.sp, lineHeight = 20.sp)
+                                    }
+                                }
                             }
-                            MonoButton("+ Add account", { adding = true }, filled = false)
-                        }
-                        2 -> {
-                            Cap("Step 3 · Payment reminders", color = L.text)
-                            Text("We suggest keeping this on.", color = L.text, fontSize = 24.sp, fontWeight = FontWeight.Light)
-                            Text("Arthak only sees which payment app you opened — never notification text, SMS, screens, contacts, balances or amounts. You type every detail yourself. Built as a hobby project: no account, cloud, ads or data selling.", color = L.muted, fontSize = 14.sp, lineHeight = 21.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Chip("Use reminders", wantReminders) { wantReminders = true }
-                                Chip("No thanks", !wantReminders) { wantReminders = false }
+                            1 -> {
+                                Cap("Step 2 · Accounts", color = L.text)
+                                Text("Where does your money live?", color = L.text, fontSize = 24.sp, fontWeight = FontWeight.Light)
+                                Text("Tap an account to set its balance. Add your bank, wallets and credit cards.", color = L.muted, fontSize = 14.sp)
+                                Hairline()
+                                accs.forEach { a ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable { editing = a }.padding(vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(a.name, color = L.text, fontSize = 15.sp)
+                                        Num(inrS(bal[a.id] ?: 0.0))
+                                    }
+                                    Hairline()
+                                }
+                                MonoButton("+ Add account", { adding = true }, filled = false)
                             }
-                            if (wantReminders) {
-                                UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { openUsageAccess(ctx) })
-                                if (Build.VERSION.SDK_INT >= 33 && !Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
-                                else if (!notifOk) MonoButton("Open notification settings", {
-                                    ctx.openSafely(Perms.notificationSettings(ctx))
-                                }, filled = false)
-                                if (usageOk) Text("Detected payment apps added. Change them in Settings → Payment reminders.", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
-                            } else {
-                                Text("No problem — you can turn reminders on later in Settings.", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                            2 -> {
+                                Cap("Step 3 · Payment reminders", color = L.text)
+                                Text("We suggest keeping this on.", color = L.text, fontSize = 24.sp, fontWeight = FontWeight.Light)
+                                Text("Arthak only sees which payment app you opened — never notification text, SMS, screens, contacts, balances or amounts. You type every detail yourself. Built as a hobby project: no account, cloud, ads or data selling.", color = L.muted, fontSize = 14.sp, lineHeight = 21.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Chip("Use reminders", wantReminders) {
+                                        wantReminders = true
+                                        if (!noticeSeen) { advanceAfterNotice = false; showWatchNotice = true }
+                                    }
+                                    Chip("No thanks", !wantReminders) { wantReminders = false }
+                                }
+                                if (wantReminders) {
+                                    UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { openUsageAccess(ctx) })
+                                    if (Build.VERSION.SDK_INT >= 33 && !Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
+                                    else if (!notifOk) MonoButton("Open notification settings", {
+                                        ctx.openSafely(Perms.notificationSettings(ctx))
+                                    }, filled = false)
+                                    if (usageOk) Text("Detected payment apps added. Change them in Settings → Payment reminders.", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                                } else {
+                                    Text("No problem — you can turn reminders on later in Settings.", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                                }
                             }
-                        }
-                        else -> {
-                            Cap("Step 4 · Daily check-in", color = L.text)
-                            Text("A nightly nudge keeps the habit.", color = L.text, fontSize = 24.sp, fontWeight = FontWeight.Light)
-                            Text("If you haven’t logged anything, or a payment prompt is waiting, you’ll get one reminder, with a one-tap “No spending today”.", color = L.muted, fontSize = 14.sp, lineHeight = 21.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("Off" to -1, "8 PM" to 20, "9 PM" to 21, "10 PM" to 22).forEach { (l, h) ->
-                                    Chip(l, hour == h) { vm.prefs.setCheckin(h) }
+                            else -> {
+                                Cap("Step 4 · Daily check-in", color = L.text)
+                                Text("A nightly nudge keeps the habit.", color = L.text, fontSize = 24.sp, fontWeight = FontWeight.Light)
+                                Text("If you haven’t logged anything, or a payment prompt is waiting, you’ll get one reminder, with a one-tap “No spending today”.", color = L.muted, fontSize = 14.sp, lineHeight = 21.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("Off" to -1, "8 PM" to 20, "9 PM" to 21, "10 PM" to 22).forEach { (l, h) ->
+                                        Chip(l, hour == h) { vm.prefs.setCheckin(h) }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (step > 0) MonoButton("Back", { step-- }, filled = false) else Spacer(Modifier.width(1.dp))
+                MonoButton(if (step == last) "Start tracking" else if (step == 2 && !wantReminders) "Continue without reminders" else "Continue", {
+                    when {
+                        step == last -> onDone()
+                        step == 2 && wantReminders && !noticeSeen -> { advanceAfterNotice = true; showWatchNotice = true }
+                        else -> step++
+                    }
+                })
+            }
         }
-        Spacer(Modifier.height(16.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            if (step > 0) MonoButton("Back", { step-- }, filled = false) else Spacer(Modifier.width(1.dp))
-            MonoButton(if (step == last) "Start tracking" else if (step == 2 && !wantReminders) "Continue without reminders" else "Continue", { if (step == last) onDone() else step++ })
+        if (showWatchNotice) WatchNoticePage {
+            showWatchNotice = false
+            if (advanceAfterNotice) {
+                advanceAfterNotice = false
+                if (step < last) step++ else onDone()
+            }
         }
     }
 

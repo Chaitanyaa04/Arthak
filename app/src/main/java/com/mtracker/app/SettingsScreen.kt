@@ -370,7 +370,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
     var installed by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     var browse by remember { mutableStateOf(false) }
     var editingPkg by remember { mutableStateOf<String?>(null) }
-    var statusHelp by remember { mutableStateOf(false) }
+    var showWatchNotice by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
     LaunchedEffect(Unit) { installed = withContext(Dispatchers.IO) { loadLaunchables(ctx) } }
@@ -389,6 +389,14 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
         else -> "On · Quiet · $appCount"
     }
 
+    if (showWatchNotice) {
+        WatchNoticePage {
+            showWatchNotice = false
+            MonitorController.sync(ctx)
+        }
+        return
+    }
+
     SubPage("Payment reminders", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -396,7 +404,8 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                     Column(Modifier.padding(16.dp)) {
                         SwitchRow("Payment reminders", remindersOn) {
                             p.setRemindersEnabled(it)
-                            MonitorController.sync(ctx)
+                            if (it && mode == "INSTANT" && !p.monitorNoticeSeen.value) showWatchNotice = true
+                            else MonitorController.sync(ctx)
                         }
                         Text(
                             status,
@@ -409,11 +418,8 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                     ModeTile("Instant", "Ask when you leave a payment app", Icons.Rounded.Bolt, mode == "INSTANT") {
                         p.setRemindersEnabled(true)
                         p.setMode("INSTANT")
-                        MonitorController.sync(ctx)
-                        if (!p.monitorNoticeSeen.value) {
-                            p.setMonitorNoticeSeen(true)
-                            statusHelp = true
-                        }
+                        if (!p.monitorNoticeSeen.value) showWatchNotice = true
+                        else MonitorController.sync(ctx)
                     }
                     ModeTile("Quiet", "Check every 15 minutes", Icons.Rounded.Schedule, mode == "QUIET") {
                         p.setRemindersEnabled(true)
@@ -434,13 +440,13 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                         "The prompt appears when you leave the app, so an ongoing payment is never interrupted.",
                         color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
                     )
-                    StatusLink(Icons.Rounded.Notifications, "About the status notification") { statusHelp = true }
                 } else {
                     Text(
                         "Checks about every 15 minutes. Short glances are ignored, and one summary replaces repeated prompts.",
                         color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
                     )
                 }
+                StatusLink(Icons.Rounded.Notifications, "About the background notification") { showWatchNotice = true }
                 Cap("After a prompt", color = L.text)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StepButton("−") { p.setCooldown(cooldown - 30) }
@@ -525,30 +531,6 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
         }
         item { Box(Modifier.padding(24.dp)) { MonoButton("Browse all apps", { browse = true }, filled = false) } }
     }
-
-    if (statusHelp) AlertDialog(
-        onDismissRequest = { statusHelp = false },
-        containerColor = L.surface, shape = RoundedCornerShape(16.dp),
-        title = { Cap("Status notification", color = L.text) },
-        text = {
-            Text(
-                "Android requires one small notification while instant prompts are on. It never shows an amount, merchant or app name.\n\n" +
-                    "On Android 13 or newer you can swipe it away and Arthak keeps watching. On older versions it stays until you switch to Quiet.",
-                color = L.muted, fontSize = 13.sp, lineHeight = 19.sp
-            )
-        },
-        confirmButton = { TextButton({ statusHelp = false }) { Text("Got it") } },
-        dismissButton = {
-            TextButton({
-                statusHelp = false
-                ctx.openSafely(
-                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-                        .putExtra(Settings.EXTRA_CHANNEL_ID, ReminderNotifier.CH_MONITOR)
-                )
-            }) { Text("Settings") }
-        }
-    )
 
     if (browse) {
         var q by remember { mutableStateOf("") }
@@ -654,7 +636,8 @@ private fun cooldownLabel(sec: Int): String = when {
 @Composable
 private fun StatusLink(icon: ImageVector, label: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = L.muted, modifier = Modifier.size(16.dp))
@@ -1482,7 +1465,7 @@ private fun UpdatesPage(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     CapInfo(
                         "Update channel",
-                        "Normal is the default: tested stable releases only. Developer also gets test builds and must be chosen on purpose.",
+                        "Normal gets tested stable updates. Developer adds early access to new features at beta stage — the same app, with no extra or high-risk access.",
                         color = L.text
                     )
                     SegmentedChoice(
@@ -1514,10 +1497,10 @@ private fun UpdatesPage(
         onDismissRequest = { askDeveloper = false },
         containerColor = L.surface,
         shape = RoundedCornerShape(14.dp),
-        title = { Text("Use developer builds?", color = L.text, fontSize = 18.sp) },
+        title = { Text("Try early-access builds?", color = L.text, fontSize = 18.sp) },
         text = {
             Text(
-                "Normal is the default and only offers tested stable releases. Developer also offers test builds named 9.9.x. Those carry a much higher version code, so after installing one you cannot return to a stable build without uninstalling the app first.",
+                "Developer builds are early-access betas of the same app. You see new features sooner, sometimes with rough edges. Nothing extra is turned on: same privacy, same permissions, no high-risk or technical setup. They do update more often and carry a higher version code, so going back to a normal build needs a fresh install.",
                 color = L.muted, fontSize = 14.sp, lineHeight = 20.sp
             )
         },

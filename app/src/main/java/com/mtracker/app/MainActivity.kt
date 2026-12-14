@@ -315,7 +315,8 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
 
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
-        if (vm.prefs.remindersEnabled.value && !Perms.notifications(ctx)) {
+        // Permission is asked only after the first-run notification explainer, never on launch.
+        if (vm.prefs.remindersEnabled.value && vm.prefs.monitorNoticeSeen.value && !Perms.notifications(ctx)) {
             if (!Perms.notificationPermission(ctx)) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
             else ctx.openSafely(Perms.notificationSettings(ctx))
         }

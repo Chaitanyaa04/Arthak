@@ -112,32 +112,45 @@ fun AccountCard(
     onEdit: (() -> Unit)? = null
 ) {
     val base = cardColor(a.color)
-    // Card gradients are saturated, so their foreground token stays white in every theme.
-    val white = Color.White
+    // Saturated gradients read well on dark themes. Paper gets a soft tinted card with dark
+    // text so it belongs to the light palette instead of repeating the black-theme card.
+    val dark = L.dark
+    val fg = if (dark) Color.White else L.text
+    val fgMuted = if (dark) Color.White.copy(alpha = 0.6f) else L.muted
+    val top = if (dark) base else lerp(base, Color.White, 0.84f)
+    val bottom = if (dark) lerp(base, Color.Black, 0.5f) else lerp(base, Color.White, 0.95f)
+    val shape = RoundedCornerShape(22.dp)
     Box(
-        Modifier.fillMaxWidth().height(184.dp).clip(RoundedCornerShape(22.dp))
-            .background(Brush.linearGradient(listOf(base, lerp(base, Color.Black, 0.5f))))
+        Modifier.fillMaxWidth().height(184.dp).clip(shape)
+            .background(Brush.linearGradient(listOf(top, bottom)))
+            .then(
+                if (dark) Modifier
+                else Modifier.border(1.dp, lerp(base, Color.Black, 0.16f).copy(alpha = 0.26f), shape)
+            )
             .padding(20.dp)
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                Text(a.name, color = white, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
+                Text(a.name, color = fg, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Cap(typeName(a.type), color = white.copy(alpha = 0.6f))
-                    if (onEdit != null) Icon(Icons.Rounded.Edit, "Edit account or balance", tint = white.copy(alpha = 0.8f),
+                    Cap(typeName(a.type), color = fgMuted)
+                    if (onEdit != null) Icon(Icons.Rounded.Edit, "Edit account or balance", tint = fg.copy(alpha = 0.8f),
                         modifier = Modifier.size(18.dp).clickable(onClick = onEdit))
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
                     val owedCard = a.type == "CARD" && balance < -0.004
-                    Cap(if (owedCard) "You owe" else "Balance", color = white.copy(alpha = 0.6f))
+                    Cap(if (owedCard) "You owe" else "Balance", color = fgMuted)
                     Spacer(Modifier.height(4.dp))
                     val txt = when { hide -> "••••••"; owedCard -> inrS(balance); else -> balanceText(balance, parens) }
-                    Num(txt, size = 30.sp, color = if (owedCard) L.red else white, weight = FontWeight.Light)
+                    Num(txt, size = 30.sp, color = if (owedCard) L.red else fg, weight = FontWeight.Light)
                 }
-                Sparkline(series, Modifier.width(96.dp).height(46.dp), white.copy(alpha = 0.75f))
+                Sparkline(
+                    series, Modifier.width(96.dp).height(46.dp),
+                    if (dark) Color.White.copy(alpha = 0.75f) else lerp(base, Color.Black, 0.38f)
+                )
             }
         }
     }

@@ -1113,6 +1113,10 @@ private fun PeriodLine(
     val sub = txnSub(t, title, names)
     // Minimal ledger-style tile: head icon on the left, description in the middle, amount on the right.
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // A reserved leading gutter keeps the eye in one fixed column on every row, so it never
+        // drifts with the amount width and the amounts themselves stay right-aligned as a set.
+        Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { action?.invoke() }
+        if (action != null) Spacer(Modifier.width(2.dp))
         HeadTile(t.category, 36.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -1122,11 +1126,6 @@ private fun PeriodLine(
         }
         Spacer(Modifier.width(8.dp))
         Num(inrS(amount), size = 14.sp, color = when { t.type == "INCOME" -> L.green; t.type == "EXPENSE" -> L.red; else -> L.muted })
-        if (action != null) {
-            Spacer(Modifier.width(4.dp))
-            // Fixed trailing slot so the eye never drifts with the amount width.
-            Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) { action() }
-        }
     }
     Hairline()
 }

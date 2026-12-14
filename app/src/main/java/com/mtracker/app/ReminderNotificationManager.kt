@@ -30,7 +30,10 @@ fun activityPi(c: Context, rc: Int, type: String?, extra: Intent.() -> Unit = {}
 
 object ReminderNotifier {
     const val CH = "reminders"
-    const val CH_MONITOR = "monitor"
+    /** The foreground-service notice. Kept at MIN so it never makes a sound or badge. */
+    const val CH_WATCH = "watch"
+    /** Older installs used this id; ensureChannels migrates them and deletes it. */
+    private const val CH_WATCH_LEGACY = "monitor"
     const val CH_CHECKIN = "checkin"
     const val CH_UPDATE = "updates"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -42,10 +45,19 @@ object ReminderNotifier {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             }
         )
-        // Minimum importance: Android requires this line while instant detection runs.
+        // A foreground service must show a notification. Minimum importance keeps it out of the
+        // status bar on Android 13+, silent, badge-free and hidden on the lock screen.
         nm.createNotificationChannel(
-            NotificationChannel(CH_MONITOR, "Detection status", NotificationManager.IMPORTANCE_MIN)
+            NotificationChannel(CH_WATCH, "Payment watcher", NotificationManager.IMPORTANCE_MIN).apply {
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+                description = "Shown while Arthak watches for payment apps. Tap to manage."
+            }
         )
+        // One-time migration: never keep two watcher channels side by side.
+        nm.deleteNotificationChannel(CH_WATCH_LEGACY)
         nm.createNotificationChannel(
             NotificationChannel(CH_CHECKIN, "Daily check-in", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE

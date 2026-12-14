@@ -43,13 +43,17 @@ class AppLaunchMonitorService : Service() {
             return START_NOT_STICKY
         }
         ReminderNotifier.ensureChannels(this)
-        val status = NotificationCompat.Builder(this, ReminderNotifier.CH_MONITOR)
+        val status = NotificationCompat.Builder(this, ReminderNotifier.CH_WATCH)
             .setSmallIcon(R.drawable.ic_stat_rupee)
             .setContentTitle("Arthak is watching for payments")
-            .setContentText("Required by Android while instant prompts are on.")
+            .setContentText("Tap to manage")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
             .setOngoing(true)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(activityPi(this, 8005, null) { putExtra(Extras.OPEN, "reminders") })
             .build()
         try {

@@ -19,7 +19,8 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -465,73 +466,88 @@ fun DaySummaryRow(
     date: Long, net: Double, count: Int, expanded: Boolean, parens: Boolean,
     modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
-    val main = shortDate(date)
     val label = dayLabel(date)
     val isToday = label == "Today"
     val weekday = weekdayShort(date)
     val dayNumber = Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault()).toLocalDate().dayOfMonth.toString()
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(18.dp)
+    val tileShape = RoundedCornerShape(12.dp)
+    val stroke = when {
+        expanded -> L.accent.copy(alpha = 0.55f)
+        isToday -> L.accent.copy(alpha = 0.38f)
+        else -> L.border.copy(alpha = 0.8f)
+    }
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).clip(shape)
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(shape)
             .background(
-                when {
-                    expanded -> L.surface
-                    isToday -> L.accent.copy(alpha = 0.10f)
-                    else -> Color.Transparent
-                }
+                if (expanded) Brush.verticalGradient(listOf(L.accent.copy(alpha = 0.10f), L.surface))
+                else Brush.verticalGradient(listOf(L.surface, lerp(L.surface, L.bg, 0.42f)))
             )
-            .border(
-                1.dp,
-                when {
-                    expanded -> L.accent.copy(alpha = 0.45f)
-                    isToday -> L.accent.copy(alpha = 0.45f)
-                    else -> L.border.copy(alpha = 0.9f)
-                },
-                shape
-            )
-            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+            .border(1.dp, stroke, shape)
+            .clickable(onClick = onClick)
+            .padding(start = 12.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier.size(34.dp).clip(CircleShape)
-                .background(if (isToday) L.accent.copy(alpha = 0.22f) else L.bg)
-                .border(1.dp, if (isToday) L.accent.copy(alpha = 0.55f) else L.border, CircleShape),
-            contentAlignment = Alignment.Center
+        // A small tear-off calendar tile: weekday over the date, so the list scans vertically.
+        Column(
+            Modifier.width(38.dp).height(44.dp).clip(tileShape)
+                .background(if (isToday) L.accent.copy(alpha = 0.14f) else L.bg)
+                .border(1.dp, if (isToday) L.accent.copy(alpha = 0.32f) else L.border.copy(alpha = 0.8f), tileShape),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Text(dayNumber, color = if (isToday) L.accent else L.text, fontSize = 13.sp,
-                fontWeight = FontWeight.Medium)
+            Text(
+                weekday.uppercase(), color = if (isToday) L.accent else L.muted,
+                fontSize = 8.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.8.sp
+            )
+            Text(
+                dayNumber, color = if (isToday) L.accent else L.text,
+                fontSize = 15.sp, fontWeight = FontWeight.Medium
+            )
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    when {
-                        isToday -> "Today"
-                        label == "Yesterday" -> "Yesterday"
-                        else -> "$main · $weekday"
+                    when (label) {
+                        "Today" -> "Today"
+                        "Yesterday" -> "Yesterday"
+                        else -> shortDate(date)
                     },
-                    color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1
+                    color = L.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1
                 )
-                if (isToday) Cap("TODAY", color = L.accent)
+                if (isToday) {
+                    Box(
+                        Modifier.height(16.dp).clip(RoundedCornerShape(6.dp))
+                            .background(L.accent.copy(alpha = 0.14f)).padding(horizontal = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "TODAY", color = L.accent, fontSize = 8.sp,
+                            fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp
+                        )
+                    }
+                }
             }
-            val countText = if (count == 1) "1 entry" else "$count entries"
+            Spacer(Modifier.height(2.dp))
             Text(
-                if (isToday || label == "Yesterday") "$main · $weekday · $countText" else countText,
-                color = L.muted, fontSize = 11.sp, maxLines = 1
+                buildString {
+                    if (label == "Today" || label == "Yesterday") { append(shortDate(date)); append(" · ") }
+                    append(weekday); append(" · ")
+                    append(if (count == 1) "1 entry" else "$count entries")
+                },
+                color = L.muted, fontSize = 10.5.sp, maxLines = 1
             )
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Num(balanceText(net, parens), size = 14.sp, color = balanceColor(net))
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(
-            Modifier.size(28.dp).clip(CircleShape).background(L.bg),
-            contentAlignment = Alignment.Center
-        ) {
+        Spacer(Modifier.width(10.dp))
+        DayNetColumn(net, parens)
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
             Icon(
                 if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                 contentDescription = if (expanded) "Collapse day" else "Expand day",
-                tint = if (expanded) L.accent else L.muted, modifier = Modifier.size(18.dp)
+                tint = if (expanded) L.accent else L.muted.copy(alpha = 0.75f),
+                modifier = Modifier.size(18.dp)
             )
         }
     }
