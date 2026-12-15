@@ -103,8 +103,10 @@ object CardCycleMath {
 
     /**
      * The first saved setting also describes history that existed before it was entered.
-     * Every later change applies forward only: if its close has already passed, the previous
-     * setting still owns that boundary.
+     * A later change is forward-only for statements that had already closed: if the old rule
+     * had already passed its close when the change was saved, that boundary stays. But when
+     * the old close was still in the future, a new statement day that has already passed can
+     * still own this month, so changing to the 13th on the 15th closes on the 13th.
      */
     private fun settingForMonth(
         settings: List<CardCycleSetting>,
@@ -114,14 +116,17 @@ object CardCycleMath {
         if (settings.isEmpty()) return null
         val sorted = settings.sortedBy { it.effectiveFrom }
         val monthEnd = millis(month.atEndOfMonth(), zone)
-        var chosen = sorted.lastOrNull { it.effectiveFrom <= monthEnd } ?: sorted.first()
-        var guard = 0
-        while (guard++ <= sorted.size) {
-            val close = closeFor(month, chosen)
-            if (millis(close, zone) >= chosen.effectiveFrom) break
-            chosen = sorted.lastOrNull { it.effectiveFrom < chosen.effectiveFrom } ?: break
+        var index = sorted.indexOfLast { it.effectiveFrom <= monthEnd }.let { if (it < 0) 0 else it }
+        while (index > 0) {
+            val chosen = sorted[index]
+            if (millis(closeFor(month, chosen), zone) >= chosen.effectiveFrom) break
+            val prev = sorted[index - 1]
+            // No bill had closed under the previous rule before this change was saved,
+            // so the new close may own the month even though its date has passed.
+            if (millis(closeFor(month, prev), zone) >= chosen.effectiveFrom) break
+            index--
         }
-        return chosen
+        return sorted[index]
     }
 
     private fun dueFor(close: LocalDate, setting: CardCycleSetting): LocalDate =
@@ -181,8 +186,11 @@ object CardCycleMath {
                 outstanding, if (outstanding < 0) -outstanding else 0.0, 0.0, 0.0, null)
         }
 
+        // Compare local dates, not timestamps: a purchase on the statement day at 2 pm still
+        // belongs to that statement, not to the next open cycle.
         val flows = txns.mapNotNull { t -> flow(t, account.id)?.let { t to it } }
             .filter { abs(it.second) > EPS }
+            .map { Triple(it.first, it.second, dateOf(it.first.date, zone)) }
         val payments = txns
             .filter { it.type == "TRANSFER" && it.toAccountId == account.id }
             .sortedWith(compareBy({ it.date }, { it.id }))
@@ -197,7 +205,7 @@ object CardCycleMath {
         }
 
         val earliest = flows.minOfOrNull { it.first.date }
-        var previousClose = -1L
+        var previousCloseDate: LocalDate? = null
         if (earliest != null) {
             var month = YearMonth.from(dateOf(earliest, zone))
             val lastMonth = YearMonth.from(today)
@@ -206,35 +214,32 @@ object CardCycleMath {
                 val setting = settingForMonth(own, month, zone)
                 if (setting != null) {
                     val close = closeFor(month, setting)
-                    val closeMs = millis(close, zone)
                     if (close.isAfter(today)) break
-                    if (closeMs > previousClose) {
-                        val net = r2(-flows.filter {
-                            val d = it.first.date
-                            (previousClose < 0 || d > previousClose) && d <= closeMs
-                        }.sumOf { it.second })
-                        if (abs(net) > EPS) {
-                            val due = dueFor(close, setting)
-                            buckets += Bucket(
-                                if (previousClose < 0) 0L else previousClose,
-                                closeMs,
-                                millis(due, zone),
-                                net,
-                                ownMetas.firstOrNull { it.periodEnd == closeMs }?.minimumDue,
-                                false,
-                                labelFor(close, today),
-                                setting.notifyEnabled,
-                                setting.notifyDaysBefore.coerceIn(0, 60)
-                            )
-                        }
-                        previousClose = closeMs
+                    val prev = previousCloseDate
+                    val net = r2(-flows.filter { (prev == null || it.third.isAfter(prev)) && !it.third.isAfter(close) }
+                        .sumOf { it.second })
+                    if (abs(net) > EPS) {
+                        val due = dueFor(close, setting)
+                        buckets += Bucket(
+                            prev?.plusDays(1)?.let { millis(it, zone) } ?: 0L,
+                            millis(close, zone),
+                            millis(due, zone),
+                            net,
+                            ownMetas.firstOrNull { it.periodEnd == millis(close, zone) }?.minimumDue,
+                            false,
+                            labelFor(close, today),
+                            setting.notifyEnabled,
+                            setting.notifyDaysBefore.coerceIn(0, 60)
+                        )
                     }
+                    previousCloseDate = close
                 }
                 month = month.plusMonths(1)
             }
         }
 
-        val unbilledNet = r2(-flows.filter { previousClose < 0 || it.first.date > previousClose }
+        val lastClose = previousCloseDate
+        val unbilledNet = r2(-flows.filter { lastClose == null || it.third.isAfter(lastClose) }
             .sumOf { it.second })
 
         // Pooled payments, oldest bucket first. The cursor carries across buckets so one

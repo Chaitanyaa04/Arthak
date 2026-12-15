@@ -869,13 +869,14 @@ fun AddEditTransactionSheet(
             val cardBill = if (type == "TRANSFER") cardBills[toId] else null
             if (cardBill != null && cardBill.hasCycle) {
                 val typed = amount.toDoubleOrNull() ?: 0.0
-                val full = if (cardBill.closedRemaining > 0.005) cardBill.closedRemaining else cardBill.outstanding
-                val minimum = cardBill.nextDue?.minimumDue?.takeIf { it > 0.005 }
-                val presets = listOfNotNull(
-                    full.takeIf { it > 0.005 },
-                    minimum,
-                    cardBill.outstanding.takeIf { it > 0.005 }
-                ).map { fmtAmt(it) }.toSet()
+                val full = cardBill.closedRemaining.takeIf { it > 0.005 }
+                val total = cardBill.outstanding.takeIf { it > 0.005 }
+                // Hide a minimum chip that would only repeat the full or total chip.
+                val minimum = cardBill.nextDue?.minimumDue
+                    ?.takeIf { it > 0.005 }
+                    ?.takeIf { v -> full?.let { abs(v - it) > 0.005 } != false }
+                    ?.takeIf { v -> total?.let { abs(v - it) > 0.005 } != false }
+                val presets = listOfNotNull(full, minimum, total).map { fmtAmt(it) }.toSet()
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (hideBalances)
@@ -885,27 +886,25 @@ fun AddEditTransactionSheet(
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (cardBill.closedRemaining > 0.005) Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
+                    if (full != null) {
                         Chip(
-                            if (hideBalances) "Full bill" else "Full bill · ${inrS(cardBill.closedRemaining)}",
-                            full > 0.005 && amount == fmtAmt(full)
+                            if (hideBalances) "Full bill" else "Full bill · ${inrS(full)}",
+                            amount == fmtAmt(full), tall = true
                         ) { amount = fmtAmt(full) }
                     }
-                    if (minimum != null) Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
+                    if (minimum != null) {
                         Chip(
                             if (hideBalances) "Minimum due" else "Minimum · ${inrS(minimum)}",
-                            amount == fmtAmt(minimum)
+                            amount == fmtAmt(minimum), tall = true
                         ) { amount = fmtAmt(minimum) }
                     }
-                    if (cardBill.outstanding > 0.005 && abs(cardBill.outstanding - full) > 0.005) Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
+                    if (total != null && (full == null || abs(total - full) > 0.005)) {
                         Chip(
-                            if (hideBalances) "Total outstanding" else "Total · ${inrS(cardBill.outstanding)}",
-                            amount == fmtAmt(cardBill.outstanding)
-                        ) { amount = fmtAmt(cardBill.outstanding) }
+                            if (hideBalances) "Total outstanding" else "Total · ${inrS(total)}",
+                            amount == fmtAmt(total), tall = true
+                        ) { amount = fmtAmt(total) }
                     }
-                    Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
-                        Chip("Custom", amount.isNotBlank() && amount !in presets) { amount = "" }
-                    }
+                    Chip("Custom", amount.isNotBlank() && amount !in presets, tall = true) { amount = "" }
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(

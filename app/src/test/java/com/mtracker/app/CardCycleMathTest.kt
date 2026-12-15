@@ -17,6 +17,9 @@ class CardCycleMathTest {
     private fun day(y: Int, m: Int, d: Int): Long =
         LocalDate.of(y, m, d).atStartOfDay(zone).toInstant().toEpochMilli()
 
+    private fun day(y: Int, m: Int, d: Int, hour: Int, minute: Int): Long =
+        LocalDate.of(y, m, d).atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+
     private fun date(y: Int, m: Int, d: Int): LocalDate = LocalDate.of(y, m, d)
 
     private fun setting(
@@ -210,9 +213,66 @@ class CardCycleMathTest {
         val ends = b.statements.filter { !it.opening }.map { it.periodEnd }
         assertTrue(day(2025, 1, 25) in ends)
         assertTrue(day(2025, 2, 25) in ends)
-        // March 5 had already passed when the change was saved, so March still closes on the 25th.
-        assertTrue(day(2025, 3, 25) in ends)
+        // No bill had closed when the change was saved on 15 March, so the new 5th owns March
+        // even though 5 March had already passed. April then closes on the 5th too.
+        assertTrue(day(2025, 3, 5) in ends)
+        assertFalse(day(2025, 3, 25) in ends)
         assertTrue(day(2025, 4, 5) in ends)
+    }
+
+    @Test
+    fun changingToAnEarlierCloseAfterItPassedUsesTheNewCutoff() {
+        // The card was on the 15th and the user changes it to the 13th on the 15th. The
+        // 15th bill had not closed before the change, so the 13th owns December and the
+        // 14th–15th purchases stay in the open cycle.
+        val old = setting(effective = day(2025, 1, 1), statementDay = 15)
+        val new = setting(effective = day(2025, 12, 15), statementDay = 13)
+        val b = bill(
+            listOf(
+                expense(100.0, day(2025, 11, 20)),
+                expense(200.0, day(2025, 12, 10)),
+                expense(50.0, day(2025, 12, 15, 10, 0))
+            ),
+            settings = listOf(old, new),
+            today = date(2025, 12, 15)
+        )
+        val dec = b.statements.first { it.label == "Dec statement" }
+        assertEquals(day(2025, 12, 13), dec.periodEnd)
+        assertEquals(300.0, dec.billed, 0.005)
+        assertEquals(50.0, b.unbilled, 0.005)
+        assertFalse(b.statements.any { it.periodEnd == day(2025, 12, 15) })
+        assertEquals(b.outstanding, b.closedRemaining + b.unbilled, 0.005)
+    }
+
+    @Test
+    fun aChangeAfterTheOldCloseLeavesThatClosedStatementAlone() {
+        // The 15th bill had already closed when the change was saved on the 20th, so the
+        // new 13th rule starts with January instead of rewriting December.
+        val old = setting(effective = day(2025, 1, 1), statementDay = 15)
+        val new = setting(effective = day(2025, 12, 20), statementDay = 13)
+        val b = bill(
+            listOf(
+                expense(100.0, day(2025, 12, 10)),
+                expense(50.0, day(2025, 12, 16))
+            ),
+            settings = listOf(old, new),
+            today = date(2025, 12, 20)
+        )
+        val ends = b.statements.filter { !it.opening }.map { it.periodEnd }
+        assertTrue(day(2025, 12, 15) in ends)
+        assertFalse(day(2025, 12, 13) in ends)
+    }
+
+    @Test
+    fun aPurchaseOnTheStatementDayAfterMidnightStillBelongsToThatStatement() {
+        val b = bill(
+            listOf(expense(700.0, day(2025, 12, 13, 18, 30))),
+            settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 13)),
+            today = date(2025, 12, 15)
+        )
+        val dec = b.statements.first { it.label == "Dec statement" }
+        assertEquals(700.0, dec.billed, 0.005)
+        assertEquals(0.0, b.unbilled, 0.005)
     }
 
     @Test

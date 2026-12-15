@@ -339,7 +339,8 @@ fun MonoButton(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Chip(
-    t: String, selected: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit
+    t: String, selected: Boolean, onLongClick: (() -> Unit)? = null, tall: Boolean = false,
+    onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
     val haptic = LocalHapticFeedback.current
@@ -354,7 +355,7 @@ fun Chip(
         )
     } else Modifier.tactile(onClick)
     Box(
-        Modifier.height(34.dp).clip(shape)
+        Modifier.height(if (tall) 48.dp else 34.dp).clip(shape)
             .then(
                 if (selected) Modifier
                     .background(L.accent.copy(alpha = 0.14f))
