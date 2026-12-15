@@ -131,6 +131,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val trips = repo.trips.eager(emptyList())
     val tripMembers = repo.tripMembers.eager(emptyList())
     val tripDebts = repo.tripDebts.eager(emptyList())
+    val cardCycles = repo.cardCycleSettings.eager(emptyList())
+    val statementMetas = repo.statementMetas.eager(emptyList())
+    /** Midnight changes the open cycle even if no data changes; resume refreshes it. */
+    private val dayTick = MutableStateFlow(today())
+    val cardBills = combine(accounts, txns, cardCycles, statementMetas, dayTick) { accs, list, cycles, metas, day ->
+        val date = Instant.ofEpochMilli(day).atZone(ZoneId.systemDefault()).toLocalDate()
+        accs.filter { it.type == "CARD" }.associate { a ->
+            a.id to CardCycleMath.calculate(a, list, cycles, metas, date)
+        }
+    }.eager(emptyMap())
     val peopleNames = persons.map { l -> l.associate { it.id to it.name } }.eager(emptyMap())
     /** Existing tags from saved entries, for the entry sheet's tag picker. */
     val tags = txns.map { l -> l.map { it.tag.trim() }.filter { it.isNotBlank() }.distinct().sorted() }.eager(emptyList())
@@ -210,6 +220,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun materialize() { viewModelScope.launch { repo.materializeDue() } }
 
+    /** Called on resume so a date change can close a cycle without restarting the app. */
+    fun refreshDay() { dayTick.value = today() }
+
+    private fun syncCardDue() = CardDueScheduler.sync(getApplication())
+
     /** Same merchant as before? Reuse its category/account/tag. */
     fun lookup(m: String): Txn? =
         txns.value.firstOrNull { (it.type == "EXPENSE" || it.type == "INCOME") && it.merchant.trim().equals(m.trim(), ignoreCase = true) }
@@ -270,6 +285,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             cancelPrompts(saved.closedPrompts)
             headFirst.value = null
             draft.value = null
+            syncCardDue()
             onDone("Recorded ${quickTitle(t)} · ${inr(t.amount)}", copy.copy(id = saved.id))
         } finally {
             saving.set(false)
@@ -326,6 +342,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val saved = repo.saveWithRepeat(t, repeat, pendingId)
             cancelPrompts(saved.closedPrompts)
             draft.value = null
+            syncCardDue()
         } finally {
             saving.set(false)
         }
@@ -336,10 +353,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!saving.compareAndSet(false, true)) return@launch
         try {
             cancelPrompts(repo.saveRows(rows, removeIds, repeat, pendingId))
+            rememberPaySource(rows)
             draft.value = null
+            syncCardDue()
         } finally {
             saving.set(false)
         }
+    }
+
+    /** A transfer into a card becomes the starting point for the next "Pay bill". */
+    private fun rememberPaySource(rows: List<Txn>) {
+        val t = rows.firstOrNull { it.type == "TRANSFER" && it.toAccountId != null } ?: return
+        val to = t.toAccountId ?: return
+        if (accounts.value.firstOrNull { it.id == to }?.type == "CARD") prefs.setLastPaySource(t.accountId)
     }
 
     /** Repayments typed into the income form settle dues exactly like People → Repaid. */
@@ -367,16 +393,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (PeopleMath.isSettlement(t)) return
         viewModelScope.launch {
             runCatching { repo.deleteGroup(t) }
-                .onSuccess(onDeleted)
+                .onSuccess { rows ->
+                    syncCardDue()
+                    onDeleted(rows)
+                }
                 .onFailure { onError("Couldn't delete this entry. Nothing was changed.") }
         }
     }
-    fun restore(t: Txn) = viewModelScope.launch { repo.restore(t) }
+    fun restore(t: Txn) = viewModelScope.launch { repo.restore(t); syncCardDue() }
     fun restoreRows(rows: List<Txn>, onResult: (Int) -> Unit = {}) = viewModelScope.launch {
         onResult(repo.restoreRows(rows))
+        syncCardDue()
     }
     fun restoreDeleted(item: DeletedTxn, onResult: (Int) -> Unit = {}) = viewModelScope.launch {
         onResult(repo.restoreDeleted(item))
+        syncCardDue()
     }
     fun deleteDeletedForever(id: Long) = viewModelScope.launch { repo.deleteDeletedForever(id) }
     fun deleteAllDeletedForever(onResult: (Int) -> Unit = {}) = viewModelScope.launch {
@@ -385,7 +416,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun restoreDefaultHeads() = viewModelScope.launch {
         repo.seedDefaultHeads(); prefs.setDefaultHeadsSeededV6(true)
     }
-    fun saveAccount(a: Account) = viewModelScope.launch { repo.saveAccount(a) }
+    fun saveAccount(a: Account, cycle: CardCycleSetting? = null) = viewModelScope.launch {
+        repo.saveAccountWithCycle(a, cycle)
+        syncCardDue()
+    }
 
     /** Saves account details first, then reconciles the balance in the same coroutine so the target is never lost. */
     val oldAdjustmentIds = MutableStateFlow<List<Long>>(emptyList())
@@ -398,18 +432,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onResult(n)
     }
 
-    fun saveAccount(a: Account, target: Double, onResult: (Double, String) -> Unit) = viewModelScope.launch {
+    fun saveAccount(a: Account, target: Double, cycle: CardCycleSetting?, onResult: (Double, String) -> Unit) = viewModelScope.launch {
         runCatching {
-            repo.saveAccount(a)
+            repo.saveAccountWithCycle(a, cycle)
             repo.adjustBalance(a.id, target)
         }.onSuccess { diff ->
             refreshOldAdjustments()
+            syncCardDue()
             onResult(diff, if (diff == 0.0) "Already at that balance"
             else "Recorded ${inr(kotlin.math.abs(diff))} as balance adjustment")
         }.onFailure { onResult(0.0, it.message ?: "Could not adjust balance") }
     }
 
-    fun deleteAccount(id: Long) = viewModelScope.launch { repo.deleteAccount(id) }
+    fun setMinimumDue(accountId: Long, periodEnd: Long, value: Double?) = viewModelScope.launch {
+        repo.setMinimumDue(accountId, periodEnd, value)
+    }
+
+    /**
+     * Opens the normal Transfer sheet with the card as the destination. Full bill is used
+     * when a closed statement is unpaid; otherwise the whole outstanding balance is offered.
+     */
+    fun payCard(cardId: Long, amount: Double? = null) {
+        val bill = cardBills.value[cardId] ?: return
+        val active = accounts.value.filter { !it.archived && it.id != cardId }
+        val source = prefs.lastPaySource.value.takeIf { id -> active.any { it.id == id } }
+            ?: active.firstOrNull { it.isDefault }?.id
+            ?: active.firstOrNull()?.id ?: 0L
+        val full = bill.closedRemaining.takeIf { it > 0.005 } ?: bill.outstanding.coerceAtLeast(0.0)
+        val pay = amount ?: full
+        entryGeneration.value += 1
+        headFirst.value = null
+        draft.value = Draft(
+            type = "TRANSFER",
+            amount = if (pay > 0.005) fmtAmt(round2(pay)) else "",
+            date = today(),
+            category = "Transfer",
+            accountId = source,
+            toAccountId = cardId
+        )
+    }
+
+    fun deleteAccount(id: Long) = viewModelScope.launch {
+        repo.deleteAccount(id)
+        syncCardDue()
+    }
     fun setBudget(name: String, amount: Double) = viewModelScope.launch { repo.setBudget(name, amount) }
     fun addCategory(name: String, kind: String) = viewModelScope.launch { if (name.isNotBlank()) repo.addCategory(name, kind) }
     fun addHead(

@@ -141,7 +141,8 @@ fun insightSectionLabel(key: String): String = when (key) {
 
 /** Local settings (SharedPreferences). watchApps is the set of package names we watch for payment visits. */
 class AppPrefs private constructor(c: Context) {
-    private val sp = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val app = c.applicationContext
+    private val sp = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     val theme = MutableStateFlow(sp.getString("theme", "OLED") ?: "OLED")        // OLED | PAPER | SOFT_DARK | SYSTEM
     val checkinHour = MutableStateFlow(sp.getInt("checkin", 21))                   // -1 = off
     val hideBalances = MutableStateFlow(sp.getBoolean("hide", false))
@@ -165,6 +166,10 @@ class AppPrefs private constructor(c: Context) {
     val latestTag = MutableStateFlow(sp.getString("latesttag", "") ?: "")
     val lastUpdateCheck = MutableStateFlow(sp.getLong("lastupd", 0L))
     val notifiedTag = MutableStateFlow(sp.getString("notifiedtag", "") ?: "")
+    /** Last account used to pay a credit card, so "Pay bill" starts from the same source. */
+    val lastPaySource = MutableStateFlow(sp.getLong("lastpaysrc", 0L))
+    /** Statements already reminded, so an edit or restart never repeats the same notice. */
+    val cardDueSeen = MutableStateFlow(loadEncodedSet("carddue"))
     /** Tags already announced, so dev channel does not repeat notifications on every check. */
     val seenUpdateTags = MutableStateFlow(loadEncodedSet("seenupd"))
     val defaultHeadsSeededV6 = MutableStateFlow(sp.getBoolean("headsseedv6", false))
@@ -385,7 +390,12 @@ class AppPrefs private constructor(c: Context) {
         setPrompt(pkg, now)
         return true
     }
-    fun setRemindersEnabled(v: Boolean) { remindersEnabled.value = v; sp.edit().putBoolean("reminders", v).apply() }
+    fun setRemindersEnabled(v: Boolean) {
+        remindersEnabled.value = v
+        sp.edit().putBoolean("reminders", v).apply()
+        // Turning reminders off clears card jobs immediately; turning them back on re-schedules.
+        CardDueScheduler.sync(app)
+    }
     fun setLastScan(v: Long) { lastScan.value = v; sp.edit().putLong("lastscan", v).apply() }
     fun setUpdateCheck(v: Boolean) { updateCheck.value = v; sp.edit().putBoolean("updcheck", v).apply() }
     fun setUpdateChannel(v: String) {
@@ -396,6 +406,19 @@ class AppPrefs private constructor(c: Context) {
     fun setLatestTag(v: String) { latestTag.value = v; sp.edit().putString("latesttag", v).apply() }
     fun setLastUpdateCheck(v: Long) { lastUpdateCheck.value = v; sp.edit().putLong("lastupd", v).apply() }
     fun setNotifiedTag(v: String) { notifiedTag.value = v; sp.edit().putString("notifiedtag", v).apply() }
+    fun setLastPaySource(id: Long) {
+        val clean = if (id > 0L) id else 0L
+        lastPaySource.value = clean
+        sp.edit().putLong("lastpaysrc", clean).apply()
+    }
+    fun cardDueKey(accountId: Long, periodEnd: Long): String = "$accountId|$periodEnd"
+    fun hasCardDueSeen(accountId: Long, periodEnd: Long): Boolean =
+        cardDueKey(accountId, periodEnd) in cardDueSeen.value
+    fun markCardDueSeen(accountId: Long, periodEnd: Long) {
+        val next = cardDueSeen.value + cardDueKey(accountId, periodEnd)
+        cardDueSeen.value = next
+        sp.edit().putString("carddue", next.joinToString(";") { Uri.encode(it) }).apply()
+    }
     fun markUpdateSeen(tags: Set<String>) {
         if (tags.isEmpty()) return
         val next = seenUpdateTags.value + tags

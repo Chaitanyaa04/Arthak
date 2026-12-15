@@ -36,6 +36,7 @@ object ReminderNotifier {
     private const val CH_WATCH_LEGACY = "monitor"
     const val CH_CHECKIN = "checkin"
     const val CH_UPDATE = "updates"
+    const val CH_CARD = "card_due"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun ensureChannels(c: Context) {
@@ -66,6 +67,12 @@ object ReminderNotifier {
         nm.createNotificationChannel(
             NotificationChannel(CH_UPDATE, "Updates & confirmations", NotificationManager.IMPORTANCE_LOW).apply {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_CARD, "Card due reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+                description = "A quiet reminder before a credit-card bill is due. No amount is shown."
             }
         )
     }
@@ -136,6 +143,35 @@ object ReminderNotifier {
             .setAutoCancel(true)
             .setContentIntent(activityPi(c, 8004, null) { putExtra(Extras.OPEN, "data") })
             .build())
+    }
+
+    /**
+     * One reminder per unpaid statement. The lock screen never shows an amount, merchant or
+     * card number; only the card name and due date requested by the user.
+     */
+    @SuppressLint("MissingPermission")
+    fun cardDue(c: Context, cardName: String, dueDate: java.time.LocalDate, noticeId: Int = 5): Boolean {
+        ensureChannels(c)
+        val nm = NotificationManagerCompat.from(c)
+        if (!nm.areNotificationsEnabled()) return false
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)
+        val whenText = dueDate.format(fmt)
+        val pub = NotificationCompat.Builder(c, CH_CARD)
+            .setSmallIcon(R.drawable.ic_stat_rupee)
+            .setContentTitle("Arthak")
+            .setContentText("Card bill reminder")
+            .build()
+        val b = NotificationCompat.Builder(c, CH_CARD)
+            .setSmallIcon(R.drawable.ic_stat_rupee)
+            .setContentTitle("$cardName bill due $whenText")
+            .setContentText("Open Arthak to pay or review the statement.")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(pub)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(activityPi(c, 8200, null))
+        nm.notify(noticeId, b.build())
+        return true
     }
 
     @SuppressLint("MissingPermission")

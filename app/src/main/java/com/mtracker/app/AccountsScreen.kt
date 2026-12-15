@@ -109,7 +109,8 @@ fun Sparkline(v: List<Double>, modifier: Modifier, color: Color) {
 @Composable
 fun AccountCard(
     a: Account, balance: Double, series: List<Double>, hide: Boolean, parens: Boolean = false,
-    onEdit: (() -> Unit)? = null
+    onEdit: (() -> Unit)? = null, bill: CardCycleMath.Bill? = null,
+    onPay: (() -> Unit)? = null, onStatement: (() -> Unit)? = null
 ) {
     val base = cardColor(a.color)
     // Saturated gradients read well on dark themes. Paper gets a soft tinted card with dark
@@ -120,8 +121,9 @@ fun AccountCard(
     val top = if (dark) base else lerp(base, Color.White, 0.84f)
     val bottom = if (dark) lerp(base, Color.Black, 0.5f) else lerp(base, Color.White, 0.95f)
     val shape = RoundedCornerShape(22.dp)
+    val billed = bill != null && bill.hasCycle
     Box(
-        Modifier.fillMaxWidth().height(184.dp).clip(shape)
+        Modifier.fillMaxWidth().height(if (billed) 240.dp else 184.dp).clip(shape)
             .background(Brush.linearGradient(listOf(top, bottom)))
             .then(
                 if (dark) Modifier
@@ -139,21 +141,137 @@ fun AccountCard(
                         modifier = Modifier.size(18.dp).clickable(onClick = onEdit))
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) {
-                    val owedCard = a.type == "CARD" && balance < -0.004
-                    Cap(if (owedCard) "You owe" else "Balance", color = fgMuted)
-                    Spacer(Modifier.height(4.dp))
-                    val txt = when { hide -> "••••••"; owedCard -> inrS(balance); else -> balanceText(balance, parens) }
-                    Num(txt, size = 30.sp, color = if (owedCard) L.red else fg, weight = FontWeight.Light)
+            if (billed && bill != null) {
+                CardBillBody(bill, base, fg, fgMuted, hide, onPay, onStatement)
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f)) {
+                        val owedCard = a.type == "CARD" && balance < -0.004
+                        Cap(if (owedCard) "You owe" else "Balance", color = fgMuted)
+                        Spacer(Modifier.height(4.dp))
+                        val txt = when { hide -> "••••••"; owedCard -> inrS(balance); else -> balanceText(balance, parens) }
+                        Num(txt, size = 30.sp, color = if (owedCard) L.red else fg, weight = FontWeight.Light)
+                    }
+                    if (a.type == "CARD") {
+                        // A card without a saved cycle still gets a quiet way in instead of a
+                        // sparkline that hides the fact that statements exist.
+                        Box(
+                            Modifier.height(48.dp).clip(RoundedCornerShape(13.dp))
+                                .border(1.dp, if (dark) Color.White.copy(alpha = 0.3f) else L.border, RoundedCornerShape(13.dp))
+                                .tactile { onEdit?.invoke() }
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Set up billing cycle", color = fg, fontSize = 12.sp, maxLines = 1)
+                        }
+                    } else {
+                        Sparkline(
+                            series, Modifier.width(96.dp).height(46.dp),
+                            if (dark) Color.White.copy(alpha = 0.75f) else lerp(base, Color.Black, 0.38f)
+                        )
+                    }
                 }
-                Sparkline(
-                    series, Modifier.width(96.dp).height(46.dp),
-                    if (dark) Color.White.copy(alpha = 0.75f) else lerp(base, Color.Black, 0.38f)
-                )
             }
         }
     }
+}
+
+/** The extra rows a credit card needs: outstanding, this cycle, the last bill and one action row. */
+@Composable
+private fun CardBillBody(
+    bill: CardCycleMath.Bill, base: Color, fg: Color, muted: Color, hide: Boolean,
+    onPay: (() -> Unit)?, onStatement: (() -> Unit)?
+) {
+    val credit = bill.outstanding < -0.004
+    val owed = bill.outstanding > 0.004
+    val prev = bill.previous
+    val due = bill.nextDue
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column {
+            Cap(if (credit) "In credit" else "Total outstanding", color = muted)
+            Spacer(Modifier.height(2.dp))
+            Num(
+                when { hide -> "••••••"; credit -> inrS(bill.credit); else -> inrS(bill.outstanding) },
+                size = 28.sp, color = when { hide -> fg; credit -> L.green; else -> L.red },
+                weight = FontWeight.Light
+            )
+            Text(
+                if (hide) "This cycle ••••••" else "This cycle ${inrS(bill.cycleSpend)}",
+                color = muted, fontSize = 11.sp, maxLines = 1
+            )
+        }
+        if (prev != null) {
+            val days = if (due != null && due.periodEnd == prev.periodEnd) bill.dueInDays else null
+            val statusLine = when (prev.status) {
+                CardCycleMath.Status.PAID -> prev.paidOn?.let { "Paid ${dayShort(it)}" } ?: "Paid"
+                else -> buildString {
+                    append(if (hide) "••••" else inrS(prev.remaining))
+                    prev.dueDate?.let { append(" due ${dayShort(it)}") }
+                    if (due != null && due.periodEnd == prev.periodEnd) {
+                        append(" · ").append(dueInText(days))
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+                    .then(if (onStatement != null) Modifier.clickable(onClick = onStatement) else Modifier),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(prev.label, color = fg, fontSize = 12.sp, maxLines = 1)
+                    Text(
+                        statusLine,
+                        color = when {
+                            prev.status == CardCycleMath.Status.PAID -> muted
+                            days != null && days < 0 -> L.red
+                            days != null && days <= 3 -> L.accent
+                            else -> muted
+                        },
+                        fontSize = 11.sp, maxLines = 1
+                    )
+                }
+                if (onStatement != null) Icon(Icons.Rounded.ChevronRight, "Open statements", tint = muted,
+                    modifier = Modifier.size(16.dp))
+            }
+        } else if (bill.closedRemaining <= 0.005 && bill.outstanding <= 0.005) {
+            Text(if (hide) "No bill yet" else "No bill yet · this cycle ${inrS(bill.cycleSpend)}",
+                color = muted, fontSize = 11.sp)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (owed && onPay != null) {
+                Box(
+                    Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(13.dp))
+                        .background(fg).tactile(onPay),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Pay bill", color = if (L.dark) base else L.surface, fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1)
+                }
+            }
+            if (onStatement != null) {
+                Box(
+                    Modifier.weight(if (owed && onPay != null) 0.8f else 1f).height(48.dp)
+                        .clip(RoundedCornerShape(13.dp)).border(1.dp, fg.copy(alpha = 0.3f), RoundedCornerShape(13.dp))
+                        .tactile(onStatement),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(if (credit) "Credit details" else "Statements", color = fg, fontSize = 13.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+private fun dayShort(ms: Long): String =
+    java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        .format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH))
+
+private fun dueInText(days: Long?): String = when {
+    days == null -> ""
+    days < 0 -> "overdue by ${-days} ${if (days == -1L) "day" else "days"}"
+    days == 0L -> "due today"
+    days == 1L -> "due tomorrow"
+    else -> "due in $days days"
 }
 
 @Composable
@@ -185,6 +303,8 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     val parens by vm.prefs.parenNegatives.collectAsState()
     val oldAdjustments by vm.oldAdjustmentIds.collectAsState()
     val order by vm.prefs.accountOrder.collectAsState()
+    val bills by vm.cardBills.collectAsState()
+    val cycles by vm.cardCycles.collectAsState()
     val accs = remember(allAccs, order) {
         val active = allAccs.filter { !it.archived }
         val byId = active.associateBy { it.id }
@@ -208,6 +328,7 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     var editing by remember { mutableStateOf<Account?>(null) }
     var adding by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<Account?>(null) }
+    var statementFor by remember { mutableStateOf<Account?>(null) }
     var selectedId by remember { mutableLongStateOf(-1L) }
     // Track the account, not its slot, so archiving or reordering cannot silently
     // make Edit / Recent point at a different account.
@@ -354,7 +475,10 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
                         ) {
                             AccountCard(a, bal[a.id] ?: 0.0,
                                 remember(a, txns) { accountSeries(a, txns) }, hide, parens,
-                                onEdit = { editing = a })
+                                onEdit = { editing = a },
+                                bill = bills[a.id],
+                                onPay = { vm.payCard(a.id) },
+                                onStatement = { statementFor = a })
                         }
                     }
                     item(key = "add") { Box(Modifier.width(cardWidth)) { AddCard { adding = true } } }
@@ -409,18 +533,19 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
         item { Spacer(Modifier.height(110.dp)) }
     }
 
-    if (adding) AccountDialog(null, { adding = false }, { saved, _ -> vm.saveAccount(saved); adding = false }, {})
+    if (adding) AccountDialog(null, { adding = false }, { saved, _, cycle -> vm.saveAccount(saved, cycle); adding = false }, {})
     editing?.let { a ->
         AccountDialog(
             a, { editing = null },
-            { saved, target ->
-                if (target == null) vm.saveAccount(saved)
-                else vm.saveAccount(saved, target) { _, msg -> onMsg(msg) }
+            { saved, target, cycle ->
+                if (target == null) vm.saveAccount(saved, cycle)
+                else vm.saveAccount(saved, target, cycle) { _, msg -> onMsg(msg) }
                 editing = null
             },
             { deleteCandidate = a; editing = null },
             currentBalance = bal[a.id] ?: 0.0,
-            reconcile = true
+            reconcile = true,
+            cycle = cycles.filter { it.accountId == a.id }.maxByOrNull { it.effectiveFrom }
         )
     }
     deleteCandidate?.let { a ->
@@ -430,11 +555,153 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
             { deleteCandidate = null }
         )
     }
+    statementFor?.let { a ->
+        bills[a.id]?.let { bill ->
+            CardStatementSheet(
+                a, bill, allAccs.associate { it.id to it.name }, hide,
+                onDismiss = { statementFor = null },
+                onPay = { statementFor = null; vm.payCard(a.id) },
+                onMinDue = { end, v -> vm.setMinimumDue(a.id, end, v) }
+            )
+        }
+    }
+}
+
+/** One statement at a glance: what was billed, what was paid, and which payments cleared it. */
+@Composable
+fun CardStatementSheet(
+    account: Account, bill: CardCycleMath.Bill, names: Map<Long, String>, hide: Boolean,
+    onDismiss: () -> Unit, onPay: () -> Unit, onMinDue: (Long, Double?) -> Unit
+) {
+    val statements = bill.statements.sortedByDescending { if (it.opening) Long.MIN_VALUE else it.periodEnd }
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.86f) {
+        SheetHeader(
+            "${account.name} statements",
+            "Built from this card's transactions · payments clear the oldest bill first",
+            onDismiss
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Column(Modifier.weight(1f)) {
+                Cap(if (bill.credit > 0.005) "In credit" else "Total outstanding")
+                Spacer(Modifier.height(4.dp))
+                Num(
+                    when {
+                        hide -> "••••••"
+                        bill.credit > 0.005 -> inrS(bill.credit)
+                        else -> inrS(bill.outstanding)
+                    },
+                    size = 26.sp, color = when {
+                        hide -> L.text
+                        bill.credit > 0.005 -> L.green
+                        else -> L.red
+                    }, weight = FontWeight.Light
+                )
+            }
+            Column {
+                Cap("This cycle")
+                Spacer(Modifier.height(4.dp))
+                Num(if (hide) "••••" else inrS(bill.cycleSpend), size = 15.sp)
+            }
+        }
+        if (bill.outstanding > 0.005 && !hide) MonoButton("Pay bill", onPay, Modifier.fillMaxWidth())
+
+        if (statements.isEmpty()) {
+            Text(
+                "No statement has closed yet. Purchases in the open cycle appear here as soon as the statement day passes.",
+                color = L.muted, fontSize = 13.sp, lineHeight = 19.sp
+            )
+        }
+        statements.forEach { s ->
+            val label = if (s.opening) "Opening balance" else s.label
+            val period = when {
+                s.opening -> "Before the first cycle"
+                s.periodStart <= 0L -> "Until ${dayShort(s.periodEnd)}"
+                else -> "${dayShort(s.periodStart)} – ${dayShort(s.periodEnd)}"
+            }
+            SheetSection(label, "$period · ${statementStatus(s)}") {
+                StatementAmount("Billed", s.billed, hide)
+                if (s.paid > 0.005) StatementAmount("Paid", s.paid, hide, color = L.green)
+                StatementAmount("Remaining", s.remaining, hide,
+                    color = if (s.remaining > 0.005) L.red else L.muted)
+                if (!s.opening) {
+                    val timing = if (bill.nextDue?.periodEnd == s.periodEnd) dueInText(bill.dueInDays) else ""
+                    val dueText = buildString {
+                        s.dueDate?.let { append(dayShort(it)) }
+                        if (s.status == CardCycleMath.Status.PAID) {
+                            s.paidOn?.let { append(" · paid ${dayShort(it)}") }
+                        } else if (timing.isNotBlank()) {
+                            append(" · ").append(timing)
+                        }
+                    }
+                    if (dueText.isNotBlank()) Text(dueText, color = L.muted, fontSize = 12.sp)
+                }
+                if (s.repayments.isNotEmpty()) {
+                    Cap("Repayments", color = L.muted)
+                    s.repayments.forEach { part ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (hide) "Payment applied" else inrS(part.amount),
+                                    color = L.text, fontSize = 13.sp
+                                )
+                                Text(
+                                    "${dayShort(part.date)} · from ${names[part.fromAccountId] ?: "account"}",
+                                    color = L.muted, fontSize = 11.sp, maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!s.opening) {
+                    MinDueField(s.periodEnd, s.minimumDue, hide, onMinDue)
+                }
+            }
+        }
+        Text(
+            "Statements are always rebuilt from transactions. Deleting a repayment reopens the oldest bill it covered; nothing is frozen.",
+            color = L.muted, fontSize = 12.sp, lineHeight = 18.sp
+        )
+    }
 }
 
 @Composable
-fun ConfirmDeleteAccountDialog(account: Account, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AppSheet(onDismiss = onDismiss, heightFraction = 0.52f) {
+private fun StatementAmount(label: String, value: Double, hide: Boolean, color: Color = L.text) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = L.muted, fontSize = 13.sp)
+        Num(if (hide) "••••" else inrS(value), size = 13.sp, color = color)
+    }
+}
+
+private fun statementStatus(s: CardCycleMath.Statement): String = when (s.status) {
+    CardCycleMath.Status.UNPAID -> "Unpaid"
+    CardCycleMath.Status.PARTLY_PAID -> "Partly paid"
+    CardCycleMath.Status.PAID -> "Paid"
+}
+
+/** Minimum due is optional and stored beside the closed statement only. */
+@Composable
+private fun MinDueField(periodEnd: Long, value: Double?, hide: Boolean, onSave: (Long, Double?) -> Unit) {
+    var text by remember(periodEnd, value) { mutableStateOf(value?.let { fmtAmt(it) } ?: "") }
+    val masked = hide && value != null && text == value?.let { fmtAmt(it) }
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Field(
+            "Minimum due (optional)", if (masked) "••••" else text,
+            { text = cleanAmount(it) }, Modifier.weight(1f), KeyboardType.Decimal
+        )
+        if (text.isNotBlank() || value != null) {
+            Box(
+                Modifier.height(48.dp).clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, L.border, RoundedCornerShape(12.dp))
+                    .tactile { onSave(periodEnd, text.toDoubleOrNull()) }
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) { Text(if (value == null) "Add" else "Save", color = L.text, fontSize = 12.sp) }
+        }
+    }
+}
+
+@Composable
+fun ConfirmDeleteAccountDialog(account: Account, onConfirm: () -> Unit, onDismiss: () -> Unit) {    AppSheet(onDismiss = onDismiss, heightFraction = 0.52f) {
         SheetHeader("Delete ${account.name}?", "Ordinary transactions go to the Recycle Bin; other changes are permanent", onDismiss)
         SheetSection("What happens", "Nothing is destroyed silently.") {
             Text(
@@ -458,8 +725,9 @@ private fun cleanSignedAmount(s: String): String {
 
 @Composable
 fun AccountDialog(
-    account: Account?, onDismiss: () -> Unit, onSave: (Account, Double?) -> Unit, onDelete: () -> Unit,
-    currentBalance: Double = 0.0, reconcile: Boolean = false
+    account: Account?, onDismiss: () -> Unit, onSave: (Account, Double?, CardCycleSetting?) -> Unit,
+    onDelete: () -> Unit, currentBalance: Double = 0.0, reconcile: Boolean = false,
+    cycle: CardCycleSetting? = null
 ) {
     var name by remember { mutableStateOf(account?.name ?: "") }
     var type by remember { mutableStateOf(account?.type ?: "BANK") }
@@ -469,6 +737,15 @@ fun AccountDialog(
     var color by remember { mutableIntStateOf(account?.color ?: ((name.length + 3) % CARD_COLORS.size)) }
     var archived by remember { mutableStateOf(account?.archived ?: false) }
     var isDefault by remember { mutableStateOf(account?.isDefault ?: false) }
+    // The latest saved rule pre-fills the sheet; leaving it untouched never creates a version.
+    var cycleOn by remember { mutableStateOf(cycle != null) }
+    var statementDay by remember { mutableStateOf((cycle?.statementDay ?: 1).toString()) }
+    var dueRule by remember { mutableStateOf(cycle?.dueRule ?: CardCycleMath.DAY_OF_MONTH) }
+    var dueValue by remember {
+        mutableStateOf((cycle?.dueValue ?: if (dueRule == CardCycleMath.DAY_OF_MONTH) 20 else 20).toString())
+    }
+    var notifyOn by remember { mutableStateOf(cycle?.notifyEnabled ?: false) }
+    var notifyDays by remember { mutableStateOf((cycle?.notifyDaysBefore ?: 3).toString()) }
     fun displayAmountFor(t: String, balance: Double) = if (t == "CARD") abs(balance) else balance
     fun storedAmountFor(t: String, input: Double) = if (t == "CARD") -abs(input) else input
     var openingText by remember {
@@ -502,6 +779,21 @@ fun AccountDialog(
         return Account(account?.id ?: 0, name.trim(), savedType, storedAmountFor(savedType, v),
             color, archived, isDefault && !archived)
     }
+    fun builtCycle(): CardCycleSetting? {
+        if (type != "CARD" || !cycleOn) return null
+        val rule = if (dueRule == CardCycleMath.DAYS_AFTER) CardCycleMath.DAYS_AFTER else CardCycleMath.DAY_OF_MONTH
+        val dueMax = if (rule == CardCycleMath.DAY_OF_MONTH) 31 else 60
+        val dueMin = if (rule == CardCycleMath.DAY_OF_MONTH) 1 else 0
+        return CardCycleSetting(
+            accountId = account?.id ?: 0L,
+            effectiveFrom = 0L,   // the repository stamps the day the user saves
+            statementDay = statementDay.toIntOrNull()?.coerceIn(1, 31) ?: 1,
+            dueRule = rule,
+            dueValue = (dueValue.toIntOrNull() ?: 20).coerceIn(dueMin, dueMax),
+            notifyEnabled = notifyOn,
+            notifyDaysBefore = (notifyDays.toIntOrNull() ?: 3).coerceIn(0, 60)
+        )
+    }
     AppSheet(onDismiss = onDismiss) {
         SheetHeader(
             title = if (account == null) "New account" else "Edit account",
@@ -534,8 +826,52 @@ fun AccountDialog(
                     size = 12.sp, color = L.muted
                 )
                 MonoButton("Save balance", {
-                    if (canAdjust && actualTarget != null) onSave(builtAccount(), round2(actualTarget))
+                    if (canAdjust && actualTarget != null) onSave(builtAccount(), round2(actualTarget), builtCycle())
                 }, Modifier.fillMaxWidth(), filled = false, enabled = canAdjust)
+            }
+        }
+
+        if (type == "CARD") {
+            SheetSection(
+                "Billing cycle",
+                "Statements are built from transactions. Changing this applies forward; closed bills stay as they were."
+            ) {
+                SwitchRow("Build statements for this card", cycleOn) { cycleOn = it }
+                if (cycleOn) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Field(
+                            "Statement day", statementDay,
+                            { statementDay = it.filter { c -> c.isDigit() }.take(2) },
+                            Modifier.weight(1f), KeyboardType.Number
+                        )
+                        Field(
+                            if (dueRule == CardCycleMath.DAY_OF_MONTH) "Due day" else "Days after", dueValue,
+                            { dueValue = it.filter { c -> c.isDigit() }.take(2) },
+                            Modifier.weight(1f), KeyboardType.Number
+                        )
+                    }
+                    Picker(
+                        "Due date",
+                        if (dueRule == CardCycleMath.DAY_OF_MONTH) "Day of the month" else "Days after the statement",
+                        listOf("Day of month" to CardCycleMath.DAY_OF_MONTH, "Days after statement" to CardCycleMath.DAYS_AFTER),
+                        { dueRule = it }
+                    )
+                    Text(
+                        "Days 29–31 settle on the last day of shorter months. A change never rewrites a closed statement.",
+                        color = L.muted, fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                    Hairline()
+                    SwitchRow("Remind me before the due date", notifyOn) { notifyOn = it }
+                    if (notifyOn) Field(
+                        "Days before", notifyDays,
+                        { notifyDays = it.filter { c -> c.isDigit() }.take(2) },
+                        kb = KeyboardType.Number
+                    )
+                    Text(
+                        "One quiet reminder at 09:00, once per statement. The lock screen never shows an amount.",
+                        color = L.muted, fontSize = 12.sp, lineHeight = 18.sp
+                    )
+                }
             }
         }
 
@@ -556,7 +892,7 @@ fun AccountDialog(
         MonoButton("Save account", {
             if (name.isNotBlank()) {
                 val target = if (canAdjust && actualTarget != null) round2(actualTarget) else null
-                onSave(builtAccount(), target)
+                onSave(builtAccount(), target, builtCycle())
             }
         }, Modifier.fillMaxWidth())
     }

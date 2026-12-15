@@ -171,12 +171,31 @@ val MIGRATION_9_10 = object : Migration(9, 10) {
     }
 }
 
+/** v11: credit-card billing cycles and optional per-statement minimum due. Additive only. */
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `card_cycle_settings` (" +
+                "`accountId` INTEGER NOT NULL, `effectiveFrom` INTEGER NOT NULL, " +
+                "`statementDay` INTEGER NOT NULL, `dueRule` TEXT NOT NULL, `dueValue` INTEGER NOT NULL, " +
+                "`notifyEnabled` INTEGER NOT NULL, `notifyDaysBefore` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`accountId`, `effectiveFrom`))"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `statement_meta` (" +
+                "`accountId` INTEGER NOT NULL, `periodEnd` INTEGER NOT NULL, `minimumDue` REAL, " +
+                "PRIMARY KEY(`accountId`, `periodEnd`))"
+        )
+    }
+}
+
 @Database(
     entities = [Account::class, Txn::class, Budget::class, Pending::class, Recurring::class,
         Category::class, DayMark::class, Person::class, DeletedTxn::class, ChangeHistory::class,
         OccasionGroup::class, GroupMember::class, GroupDebt::class,
-        Trip::class, TripMember::class, TripDebt::class],
-    version = 10, exportSchema = false
+        Trip::class, TripMember::class, TripDebt::class,
+        CardCycleSetting::class, StatementMeta::class],
+    version = 11, exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): LedgerDao
@@ -186,7 +205,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun get(c: Context): AppDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(c.applicationContext, AppDatabase::class.java, "ledger.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         db.execSQL("INSERT INTO accounts(name,type,openingBalance,color,archived,isDefault) VALUES('Cash','CASH',0.0,2,0,1)")

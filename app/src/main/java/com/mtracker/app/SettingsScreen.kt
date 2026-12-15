@@ -95,7 +95,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlin.math.roundToInt
 
-private const val ARTHAK_SHARE_URL = "https://chaitanyaa04.github.io/M_Tracker/Arthak-latest.apk"
+private const val ARTHAK_SHARE_URL = "https://chaitanyaa04.github.io/M_Tracker/"
 
 private fun shareArthak(c: Context) {
     val text = "Arthak — private offline expense tracker\n$ARTHAK_SHARE_URL"
@@ -1527,7 +1527,7 @@ private fun SharePage(onBack: () -> Unit, onMsg: (String) -> Unit) {
                 Text("Scan to download", color = L.text, fontSize = 20.sp, fontWeight = FontWeight.Light)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Point a phone camera here. It opens the official latest-APK page.",
+                    "Point a phone camera here. It opens the official Arthak download page.",
                     color = L.muted, fontSize = 12.sp, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(18.dp))

@@ -48,13 +48,13 @@ Afterwards, the app checks GitHub daily and on resume. The update source is pinn
 
 ## Share with friends
 
-Use this permanent link—it always downloads the newest stable APK without a GitHub login or GitHub page:
+Use this permanent link—it always opens the newest stable download without a GitHub login or GitHub page:
 
 ```text
-https://chaitanyaa04.github.io/M_Tracker/Arthak-latest.apk
+https://chaitanyaa04.github.io/M_Tracker/
 ```
 
-It is served from a public GitHub Pages site, so friends only see a plain file download. The app also has **Settings → App & help → Share Arthak** to send the same link.
+It is served from a public GitHub Pages site with a plain landing page, so chat apps and in-app browsers never land on a blank screen. The page links directly to `Arthak-latest.apk` and the checksums. The app also has **Settings → App & help → Share Arthak** to send the same link.
 
 ## Themes
 
@@ -75,6 +75,10 @@ Under **More details**, the **For** row holds people, occasion groups and **Even
 An expense can involve several people at once. Under **For**, choose **Me** for only you, **Note** to remember who was there with no dues, or **Owe** to give each person a share (`0` is allowed; **Equal split** resets shares). New and edited entries save as **one ledger row** with the shares in metadata. Older multi-row splits keep working and become one row only when edited; deleting or undoing still moves the whole split together. Split metadata is stored in the existing bill JSON, so old databases and backups keep working. Repeats are not created for custom splits, so a future occurrence can never silently collapse into one row.
 
 The visible word is **Event**; internal database and backup keys stay Trip-based for compatibility. The **Budgets** tab turns a monthly cap into a daily allowance and shows amount left and days left when **Show monthly detail** is on.
+
+## Credit cards
+
+Open a card → **Edit** → **Billing cycle** to set the statement day and due date; changes apply forward and never rewrite a closed bill. Statements are rebuilt from the card's transactions, so there is no status to maintain. The card tile shows total outstanding, this cycle's spend and the latest bill with its due date and status. **Pay bill** opens a transfer into the card with the last-used source account and the full bill prefilled. A payment lowers the balance and clears the oldest bill first; overpaying leaves a credit on the card. Enter an optional **Minimum due** in a statement to add a minimum chip to the transfer sheet. Reminders are optional per card (three days before by default) and show no amount on the lock screen.
 
 ## Payment prompts
 

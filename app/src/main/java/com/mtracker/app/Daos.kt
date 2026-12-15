@@ -201,4 +201,38 @@ interface LedgerDao {
     @Query("UPDATE deleted_txns SET tripId = 0 WHERE tripId = :tripId") suspend fun clearDeletedTxnTripLink(tripId: Long)
     @Query("SELECT * FROM transactions WHERE accountId = :id AND type = 'EXPENSE' ORDER BY createdAt DESC, id DESC LIMIT 1")
     suspend fun lastExpenseFor(id: Long): Txn?
+
+    // credit-card billing cycles (versioned); statements themselves are always derived
+    @Query("SELECT * FROM card_cycle_settings ORDER BY accountId, effectiveFrom")
+    fun cardCycleSettings(): Flow<List<CardCycleSetting>>
+
+    @Query("SELECT * FROM card_cycle_settings ORDER BY accountId, effectiveFrom")
+    suspend fun allCardCycleSettings(): List<CardCycleSetting>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCardCycleSetting(setting: CardCycleSetting)
+
+    @Query("DELETE FROM card_cycle_settings WHERE accountId = :accountId")
+    suspend fun clearCardCycleSettings(accountId: Long)
+
+    @Query("SELECT * FROM statement_meta ORDER BY accountId, periodEnd")
+    fun statementMetas(): Flow<List<StatementMeta>>
+
+    @Query("SELECT * FROM statement_meta ORDER BY accountId, periodEnd")
+    suspend fun allStatementMetas(): List<StatementMeta>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStatementMeta(meta: StatementMeta)
+
+    @Query("DELETE FROM statement_meta WHERE accountId = :accountId AND periodEnd = :periodEnd")
+    suspend fun deleteStatementMeta(accountId: Long, periodEnd: Long)
+
+    @Query("DELETE FROM statement_meta WHERE accountId = :accountId")
+    suspend fun clearStatementMetas(accountId: Long)
+
+    @Query("DELETE FROM statement_meta")
+    suspend fun clearAllStatementMetas()
+
+    @Query("DELETE FROM card_cycle_settings")
+    suspend fun clearAllCardCycleSettings()
 }

@@ -294,9 +294,9 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
         }
     }
 
-    if (adding) AccountDialog(null, { adding = false }, { saved, _ -> vm.saveAccount(saved); adding = false }, {})
+    if (adding) AccountDialog(null, { adding = false }, { saved, _, cycle -> vm.saveAccount(saved, cycle); adding = false }, {})
     editing?.let { a ->
-        AccountDialog(a, { editing = null }, { saved, _ -> vm.saveAccount(saved); editing = null }, { deleteCandidate = a; editing = null })
+        AccountDialog(a, { editing = null }, { saved, _, cycle -> vm.saveAccount(saved, cycle); editing = null }, { deleteCandidate = a; editing = null })
     }
     deleteCandidate?.let { a ->
         ConfirmDeleteAccountDialog(

@@ -173,7 +173,11 @@ jobs:
           fi
           cp "$GITHUB_WORKSPACE/dist/Arthak-latest.apk" Arthak-latest.apk
           cp "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt" SHA256SUMS.txt
-          git add -f Arthak-latest.apk SHA256SUMS.txt
+          # Serve a real landing page, not the raw APK: chat and in-app browsers render HTML
+          # where a direct package download can look blank. The APK link stays beside it.
+          cp "$GITHUB_WORKSPACE/web/index.html" index.html
+          touch .nojekyll
+          git add -f Arthak-latest.apk SHA256SUMS.txt index.html .nojekyll
           if git diff --cached --quiet; then
             echo "Public download already up to date."
           else

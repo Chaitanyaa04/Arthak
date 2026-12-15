@@ -61,6 +61,9 @@ private data class ParsedBackup(
     val trips: List<Trip>,
     val tripMembers: List<TripMember>,
     val tripDebts: List<TripDebt>,
+    /** Optional in schema 8: older backups simply have no card cycle or statement metadata. */
+    val cardCycles: List<CardCycleSetting>,
+    val statementMetas: List<StatementMeta>,
     val photos: Map<String, String>
 )
 
@@ -156,6 +159,7 @@ object BackupManager {
             val deleted = d.allDeletedTxns(); val history = d.allChangeHistory()
             val groups = d.allGroups(); val groupMembers = d.allGroupMembers(); val groupDebts = d.allGroupDebts()
             val trips = d.allTrips(); val tripMembers = d.allTripMembers(); val tripDebts = d.allTripDebts()
+            val cardCycles = d.allCardCycleSettings(); val statementMetas = d.allStatementMetas()
             val photos = JSONObject()
             persons.forEach { person ->
                 val name = person.photoUri
@@ -234,6 +238,17 @@ object BackupManager {
                         .put("to", it.toPersonId).put("amount", it.amount).put("settled", it.settled)
                         .put("note", it.note).put("created", it.createdAt))
                 } })
+                // Optional arrays: a schema-8 backup from before cards still restores cleanly.
+                put("cardCycles", JSONArray().also { a -> cardCycles.forEach {
+                    a.put(JSONObject().put("account", it.accountId).put("from", it.effectiveFrom)
+                        .put("statementDay", it.statementDay).put("dueRule", it.dueRule)
+                        .put("dueValue", it.dueValue).put("notify", it.notifyEnabled)
+                        .put("notifyDays", it.notifyDaysBefore))
+                } })
+                put("statementMetas", JSONArray().also { a -> statementMetas.forEach {
+                    a.put(JSONObject().put("account", it.accountId).put("end", it.periodEnd)
+                        .put("minimum", it.minimumDue ?: JSONObject.NULL))
+                } })
             }.toString()
         }
     }
@@ -274,6 +289,8 @@ object BackupManager {
         val tripArr = o.optJSONArray("trips") ?: JSONArray()
         val tripMemberArr = o.optJSONArray("tripMembers") ?: JSONArray()
         val tripDebtArr = o.optJSONArray("tripDebts") ?: JSONArray()
+        val cardCycleArr = o.optJSONArray("cardCycles") ?: JSONArray()
+        val statementMetaArr = o.optJSONArray("statementMetas") ?: JSONArray()
 
         require(accArr.length() in 1..MAX_ACCOUNTS) { "Invalid account count in backup." }
         require(txnArr.length() <= MAX_TXNS) { "Backup exceeds maximum transaction count." }
@@ -283,6 +300,7 @@ object BackupManager {
         require(deletedArr.length() <= MAX_TXNS && historyArr.length() <= MAX_HISTORY) { "Backup exceeds local history limits." }
         require(groupArr.length() <= MAX_OTHER && groupMemberArr.length() <= MAX_TXNS && groupDebtArr.length() <= MAX_TXNS) { "Backup exceeds group limits." }
         require(tripArr.length() <= MAX_OTHER && tripMemberArr.length() <= MAX_TXNS && tripDebtArr.length() <= MAX_TXNS) { "Backup exceeds event limits." }
+        require(cardCycleArr.length() <= MAX_OTHER && statementMetaArr.length() <= MAX_OTHER) { "Backup exceeds card limits." }
 
         val accs = (0 until accArr.length()).map { accArr.getJSONObject(it) }.map {
             val name = it.getString("name").trim()
@@ -523,6 +541,38 @@ object BackupManager {
         require(txns.all { it.tripId == 0L || it.tripId in tripIds }) { "Transaction references a missing event." }
         require(deleted.all { it.tripId == 0L || it.tripId in tripIds }) { "Recycled transaction references a missing event." }
 
+        val cardIds = accs.filter { it.type == "CARD" }.map { it.id }.toSet()
+        val cardCycles = (0 until cardCycleArr.length()).map { cardCycleArr.getJSONObject(it) }.map {
+            val account = it.getLong("account")
+            require(account in cardIds) { "Card cycle references a missing card." }
+            val from = it.getLong("from")
+            require(from in MIN_EPOCH_MS..MAX_EPOCH_MS) { "Card cycle date out of range." }
+            val day = it.getInt("statementDay")
+            require(day in 1..31) { "Invalid statement day." }
+            val rule = it.optString("dueRule", CardCycleMath.DAYS_AFTER)
+            require(rule == CardCycleMath.DAY_OF_MONTH || rule == CardCycleMath.DAYS_AFTER) { "Invalid due rule." }
+            val value = it.optInt("dueValue", 20)
+            require(value in (if (rule == CardCycleMath.DAY_OF_MONTH) 1 else 0)..(if (rule == CardCycleMath.DAY_OF_MONTH) 31 else 60)) {
+                "Invalid due value."
+            }
+            CardCycleSetting(
+                account, from, day, rule, value,
+                it.optBoolean("notify", false), it.optInt("notifyDays", 3).coerceIn(0, 60)
+            )
+        }
+        val statementMetas = (0 until statementMetaArr.length()).map { statementMetaArr.getJSONObject(it) }.map {
+            val account = it.getLong("account")
+            require(account in cardIds) { "Statement metadata references a missing card." }
+            val end = it.getLong("end")
+            require(end in 1..MAX_EPOCH_MS) { "Statement date out of range." }
+            val minimum = if (it.isNull("minimum")) null else {
+                val v = requireFinite(it.getDouble("minimum"), "minimum due")
+                require(v > 0.0 && v <= 1_000_000_000.0) { "Invalid minimum due." }
+                v
+            }
+            StatementMeta(account, end, minimum)
+        }
+
         fun requireUnique(ids: List<Long>, label: String) {
             require(ids.size == ids.toSet().size) { "Duplicate $label id in backup." }
         }
@@ -542,6 +592,8 @@ object BackupManager {
         require(budgets.map { it.name }.toSet().size == budgets.size) { "Duplicate budget name in backup." }
         require(cats.map { it.name to it.kind }.toSet().size == cats.size) { "Duplicate head in backup." }
         require(marks.map { it.date }.toSet().size == marks.size) { "Duplicate day mark in backup." }
+        require(cardCycles.map { it.accountId to it.effectiveFrom }.toSet().size == cardCycles.size) { "Duplicate card cycle in backup." }
+        require(statementMetas.map { it.accountId to it.periodEnd }.toSet().size == statementMetas.size) { "Duplicate statement metadata in backup." }
         require((txns.map { it.id }.toSet() intersect deleted.map { it.id }.toSet()).isEmpty()) {
             "Transaction id is also used in the recycle bin."
         }
@@ -586,7 +638,8 @@ object BackupManager {
         }
 
         return ParsedBackup(o.optLong("exportedAt", 0L), accs, txns, persons, budgets, cats, recs, pending, marks,
-            deleted, history, groups, groupMembers, groupDebts, trips, tripMembers, tripDebts, photos)
+            deleted, history, groups, groupMembers, groupDebts, trips, tripMembers, tripDebts,
+            cardCycles, statementMetas, photos)
     }
 
     /** Validate and summarise before asking the user to confirm a restore. */
@@ -612,6 +665,7 @@ object BackupManager {
             d.clearCategories(); d.clearPending(); d.clearDayMarks(); d.clearDeletedTxnsAll(); d.clearHistory()
             d.clearGroupDebts(); d.clearGroupMembers(); d.clearGroups()
             d.clearTripDebts(); d.clearTripMembers(); d.clearTrips()
+            d.clearAllCardCycleSettings(); d.clearAllStatementMetas()
             b.accounts.forEach { d.insertAccount(it) }
             b.txns.forEach { d.insert(it) }
             b.budgets.forEach { d.upsertBudget(it) }
@@ -629,6 +683,8 @@ object BackupManager {
             b.trips.forEach { d.insertTrip(it) }
             b.tripMembers.forEach { d.insertTripMember(it) }
             b.tripDebts.forEach { d.insertTripDebt(it) }
+            b.cardCycles.forEach { d.upsertCardCycleSetting(it) }
+            b.statementMetas.forEach { d.upsertStatementMeta(it) }
         }
         b.txns.size
     }

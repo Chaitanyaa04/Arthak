@@ -41,6 +41,8 @@ class Repository(private val db: AppDatabase) {
     val trips = d.trips()
     val tripMembers = d.tripMembers()
     val tripDebts = d.tripDebts()
+    val cardCycleSettings = d.cardCycleSettings()
+    val statementMetas = d.statementMetas()
 
     private fun Txn.asJson() = JSONObject()
         .put("id", id).put("type", type).put("amount", amount).put("merchant", merchant)
@@ -247,6 +249,45 @@ class Repository(private val db: AppDatabase) {
     suspend fun saveAccount(a: Account) = db.withTransaction {
         if (a.isDefault) d.clearDefaultAccount()
         if (a.id == 0L) d.insertAccount(a) else d.updateAccount(a)
+    }
+
+    /**
+     * Saves the account and its billing-cycle rule together. `null` cycle means "this card has
+     * no statements". Nothing is versioned unless a rule field actually changed, so merely
+     * opening and saving an account never creates a new boundary.
+     */
+    suspend fun saveAccountWithCycle(a: Account, cycle: CardCycleSetting?): Long = db.withTransaction {
+        if (a.isDefault) d.clearDefaultAccount()
+        val id = if (a.id == 0L) d.insertAccount(a) else { d.updateAccount(a); a.id }
+        if (cycle == null) {
+            d.clearCardCycleSettings(id)
+            d.clearStatementMetas(id)
+        } else {
+            val next = cycle.copy(
+                accountId = id,
+                effectiveFrom = today(),
+                statementDay = cycle.statementDay.coerceIn(1, 31),
+                dueRule = if (cycle.dueRule == CardCycleMath.DAY_OF_MONTH) CardCycleMath.DAY_OF_MONTH else CardCycleMath.DAYS_AFTER,
+                dueValue = if (cycle.dueRule == CardCycleMath.DAY_OF_MONTH)
+                    cycle.dueValue.coerceIn(1, 31) else cycle.dueValue.coerceIn(0, 60),
+                notifyDaysBefore = cycle.notifyDaysBefore.coerceIn(0, 60)
+            )
+            val latest = d.allCardCycleSettings().filter { it.accountId == id }.maxByOrNull { it.effectiveFrom }
+            if (latest == null || latest.copy(effectiveFrom = 0L) != next.copy(effectiveFrom = 0L)) {
+                d.upsertCardCycleSetting(next)
+            }
+        }
+        id
+    }
+
+    /** Minimum due is optional and lives beside a closed statement; no statement is rewritten. */
+    suspend fun setMinimumDue(accountId: Long, periodEnd: Long, value: Double?) = db.withTransaction {
+        if (accountId == 0L || periodEnd <= 0L) return@withTransaction
+        if (value == null || !value.isFinite() || value <= 0.005) {
+            d.deleteStatementMeta(accountId, periodEnd)
+        } else {
+            d.upsertStatementMeta(StatementMeta(accountId, periodEnd, round2(value.coerceAtMost(1_000_000_000.0))))
+        }
     }
 
     suspend fun deleteAccount(id: Long) = db.withTransaction {

@@ -45,6 +45,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 
 // ------------------------------------------------------------------ itemised bills
 data class LineItem(val name: String = "", val price: String = "")
@@ -633,7 +634,8 @@ fun AddEditTransactionSheet(
     groups: List<OccasionGroup>, groupMembers: List<GroupMember>, trips: List<Trip>,
     lastTrip: () -> Txn?, places: () -> List<String>, routes: () -> List<Pair<String, String>>,
     onAddPerson: (String, (Long) -> Unit) -> Unit,
-    onAddHead: (String, String, String) -> Unit, onDelete: (Txn) -> Unit, onDismiss: () -> Unit, onSave: (List<Txn>, String, Boolean) -> Unit
+    onAddHead: (String, String, String) -> Unit, onDelete: (Txn) -> Unit, onDismiss: () -> Unit, onSave: (List<Txn>, String, Boolean) -> Unit,
+    cardBills: Map<Long, CardCycleMath.Bill> = emptyMap(), hideBalances: Boolean = false
 ) {
     val isNew = d.id == 0L
     // The draft is remembered through rotation and process death, so scrolling or a rebuild
@@ -861,6 +863,55 @@ fun AddEditTransactionSheet(
             if (itemized) {
                 Spacer(Modifier.height(10.dp))
                 Receipt(items, adjs, subtotal, itemTotal)
+            }
+            // A transfer into a credit card offers the bill amounts already derived from its
+            // transactions, with one calm line saying what this payment will clear.
+            val cardBill = if (type == "TRANSFER") cardBills[toId] else null
+            if (cardBill != null && cardBill.hasCycle) {
+                val typed = amount.toDoubleOrNull() ?: 0.0
+                val full = if (cardBill.closedRemaining > 0.005) cardBill.closedRemaining else cardBill.outstanding
+                val minimum = cardBill.nextDue?.minimumDue?.takeIf { it > 0.005 }
+                val presets = listOfNotNull(
+                    full.takeIf { it > 0.005 },
+                    minimum,
+                    cardBill.outstanding.takeIf { it > 0.005 }
+                ).map { fmtAmt(it) }.toSet()
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (hideBalances)
+                        CardCycleMath.previewPayment(cardBill, typed).replace(Regex("₹[\\d,.]+"), "₹•••")
+                    else CardCycleMath.previewPayment(cardBill, typed),
+                    color = if (typed > 0.005) L.text else L.muted, fontSize = 12.sp, lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (cardBill.closedRemaining > 0.005) Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
+                        Chip(
+                            if (hideBalances) "Full bill" else "Full bill · ${inrS(cardBill.closedRemaining)}",
+                            full > 0.005 && amount == fmtAmt(full)
+                        ) { amount = fmtAmt(full) }
+                    }
+                    if (minimum != null) Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
+                        Chip(
+                            if (hideBalances) "Minimum due" else "Minimum · ${inrS(minimum)}",
+                            amount == fmtAmt(minimum)
+                        ) { amount = fmtAmt(minimum) }
+                    }
+                    if (cardBill.outstanding > 0.005 && abs(cardBill.outstanding - full) > 0.005) Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
+                        Chip(
+                            if (hideBalances) "Total outstanding" else "Total · ${inrS(cardBill.outstanding)}",
+                            amount == fmtAmt(cardBill.outstanding)
+                        ) { amount = fmtAmt(cardBill.outstanding) }
+                    }
+                    Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
+                        Chip("Custom", amount.isNotBlank() && amount !in presets) { amount = "" }
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Payments are transfers into ${accName(toId)}. The oldest bill clears first; overpaying leaves credit on the card.",
+                    color = L.muted, fontSize = 11.sp, lineHeight = 16.sp
+                )
             }
             Hairline()
             val chips = if (isNew) recents.filter { it.type == type }.take(6) else emptyList()

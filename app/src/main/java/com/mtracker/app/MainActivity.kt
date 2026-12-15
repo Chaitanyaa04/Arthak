@@ -271,6 +271,8 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     val groups by vm.groups.collectAsState()
     val groupMembers by vm.groupMembers.collectAsState()
     val trips by vm.trips.collectAsState()
+    val cardBills by vm.cardBills.collectAsState()
+    val hideBalances by vm.prefs.hideBalances.collectAsState()
     val latest by vm.prefs.latestTag.collectAsState()
     val target by vm.settingsTarget.collectAsState()
     LaunchedEffect(target) {
@@ -308,6 +310,8 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         MonitorController.sync(ctx); CheckinScheduler.sync(ctx); BackupScheduler.sync(ctx); UpdateScheduler.sync(ctx)
         vm.materialize()
+        vm.refreshDay()
+        CardDueScheduler.sync(ctx)
         val pr = vm.prefs
         if (pr.updateCheck.value && System.currentTimeMillis() - pr.lastUpdateCheck.value > 12 * 3_600_000L) Updater.check(ctx)
     }
@@ -456,7 +460,9 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                         val remove = (d.splitRows.map { it.id } + d.id).filter { it != 0L }.distinct()
                         if (settle) vm.saveSettlements(rows, remove, d.pendingId)
                         else vm.saveRows(rows, remove, r, d.pendingId)
-                    }
+                    },
+                    cardBills = cardBills,
+                    hideBalances = hideBalances
                 )
             }
         }

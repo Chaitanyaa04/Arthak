@@ -192,6 +192,32 @@ data class ChangeHistory(
 )
 
 /**
+ * Billing-cycle rules for one credit card, versioned by `effectiveFrom` (local start-of-day).
+ * A change never rewrites a statement that has already closed.
+ */
+@Entity(tableName = "card_cycle_settings", primaryKeys = ["accountId", "effectiveFrom"])
+data class CardCycleSetting(
+    val accountId: Long,
+    val effectiveFrom: Long,
+    /** 1–31; short months clamp to the last day. */
+    val statementDay: Int,
+    /** DAY_OF_MONTH | DAYS_AFTER */
+    val dueRule: String = "DAYS_AFTER",
+    val dueValue: Int = 20,
+    val notifyEnabled: Boolean = false,
+    val notifyDaysBefore: Int = 3
+)
+
+/** Optional details the user enters for one closed statement. Nothing is derived from this. */
+@Entity(tableName = "statement_meta", primaryKeys = ["accountId", "periodEnd"])
+data class StatementMeta(
+    val accountId: Long,
+    /** Local start-of-day of the statement close; 0 is never used here. */
+    val periodEnd: Long,
+    val minimumDue: Double? = null
+)
+
+/**
  * What you actually spent: your share only. One consolidated expense keeps the full bill in
  * `amount` and the other shares in metadata; older splits used a row per person with `owed`.
  */
