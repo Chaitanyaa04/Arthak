@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -929,7 +930,12 @@ fun AddEditTransactionSheet(
         }
     }
 
-    val titleField: @Composable () -> Unit = { Field("Title", note, { note = it }) }
+    val titleField: @Composable () -> Unit = {
+        Field(
+            "Title", note, { note = it },
+            capitalization = if (isNew) KeyboardCapitalization.Words else KeyboardCapitalization.None
+        )
+    }
 
     val headField: @Composable () -> Unit = {
         if (type != "TRANSFER") {

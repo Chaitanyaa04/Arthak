@@ -9,7 +9,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,8 +29,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
@@ -38,6 +51,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.*
@@ -475,7 +489,13 @@ private fun HiddenInsightsSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = L.bg,
-        dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(L.border)) }
+        dragHandle = {
+            Box(
+                Modifier.statusBarsPadding()
+                    .padding(top = 12.dp, bottom = 8.dp)
+                    .width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(L.border)
+            )
+        }
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.72f)) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -484,7 +504,7 @@ private fun HiddenInsightsSheet(
             Hairline()
             if (hidden.isEmpty()) {
                 Text(
-                    "Nothing is hidden. Tap the eye beside any entry in a drill-down to keep it out of Insights.",
+                    "Nothing is hidden. Swipe an entry in a drill-down to keep it out of Insights.",
                     color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp)
                 )
             } else {
@@ -492,25 +512,17 @@ private fun HiddenInsightsSheet(
                     Modifier.weight(1f),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)
                 ) {
-                    hidden.sortedByDescending { it.date }.groupBy { it.date }.entries.forEach { (date, list) ->
-                        item(key = "hid-$date") { DayHeaderRow(date, pad = 0.dp) }
-                        items(list, key = { "hx-${it.id}" }) { t ->
-                            PeriodLine(
-                                t, names, people,
-                                onOpen = { onOpen(t) },
-                                action = {
-                                    Box(
-                                        Modifier.size(32.dp).clip(CircleShape).clickable { onRestore(t) },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Visibility, "Show in Insights",
-                                            tint = L.accent, modifier = Modifier.size(17.dp)
-                                        )
-                                    }
-                                }
+                    val days = hidden.sortedByDescending { it.date }.groupBy { it.date }.entries.toList()
+                    days.forEachIndexed { dayIndex, (date, list) ->
+                        val net = dayNet(list)
+                        item(key = "hid-$date") { DayCardHeader(date, net, false) }
+                        itemsIndexed(list, key = { _, t -> "hx-${t.id}" }) { i, t ->
+                            InsightDayRow(
+                                t, names, people, dayRowSlot(i, list.size), hidden = true,
+                                onOpen = { onOpen(t) }, onHide = {}, onUnhide = { onRestore(t) }
                             )
                         }
+                        if (dayIndex != days.lastIndex) item(key = "hgap-$date") { Spacer(Modifier.height(12.dp)) }
                     }
                 }
             }
@@ -750,30 +762,33 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
     val adj = filtered.filter(::isAdjustmentTxn).sumOf { if (it.type == "INCOME") it.amount else -it.amount }
     val paren by vm.prefs.parenNegatives.collectAsState()
     var hideTarget by remember { mutableStateOf<Txn?>(null) }
-    val line: @Composable (Txn) -> Unit = { t ->
-        PeriodLine(
-            t, names, people,
-            onOpen = { onDismiss(); if (!t.type.startsWith("PERSON")) vm.edit(t) },
-            action = {
-                // Deliberately faint: hiding is a rare, reversible choice, not a primary action.
-                Box(
-                    Modifier.size(32.dp).clip(CircleShape).clickable { hideTarget = t },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.VisibilityOff, "Keep out of Insights",
-                        tint = L.muted.copy(alpha = 0.34f), modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-        )
+    val onOpen: (Txn) -> Unit = { t ->
+        onDismiss()
+        if (!t.type.startsWith("PERSON")) vm.edit(t)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = L.bg, dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(L.border)) }) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = L.bg,
+        dragHandle = {
+            Box(
+                Modifier.statusBarsPadding()
+                    .padding(top = 12.dp, bottom = 8.dp)
+                    .width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(L.border)
+            )
+        }
+    ) {
         LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
             item {
-                Text(request.title, color = L.text, fontSize = 22.sp, fontWeight = FontWeight.Light)
-                Text(request.subtitle, color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+                Text(
+                    periodName(request.from, request.to),
+                    color = L.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    rangeSubtitle(request.from, request.to, filtered.size),
+                    color = L.muted, fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                )
                 DrillFilters(
                     sort = sort, onSort = { sort = it },
                     accounts = accounts, selectedAccounts = selectedAccounts,
@@ -797,19 +812,30 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
             }
             if (request.kind == DrillKind.DAILY_AVERAGE) item { DailyAverageDetail(base, request.from, request.to) }
             if (request.kind == DrillKind.WEEKLY_RHYTHM) item { WeeklyRhythmDetail(base) }
-            if (filtered.isEmpty()) item { Text("Nothing matches these filters.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
-            else if (sort == "NEWEST" || sort == "OLDEST") {
-                // Day bands make a long drill-down feel like the ledger, not a wall of rows.
-                filtered.groupBy { it.date }.entries.forEach { (date, list) ->
-                    item(key = "day-$date") {
-                        val net = list.filter { it.type == "INCOME" }.sumOf { it.amount } -
-                            list.filter { it.type == "EXPENSE" }.sumOf { it.myAmount }
-                        DayHeaderRow(date, net, paren, pad = 0.dp)
+            if (filtered.isEmpty()) item {
+                Text("Nothing matches these filters.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            } else if (sort == "NEWEST" || sort == "OLDEST") {
+                // One lazy item per row, shaped by position, so a long day never becomes one giant item.
+                val days = filtered.groupBy { it.date }.entries.toList()
+                days.forEachIndexed { dayIndex, (date, list) ->
+                    val net = dayNet(list)
+                    item(key = "day-$date") { DayCardHeader(date, net, paren) }
+                    itemsIndexed(list, key = { _, t -> t.id }) { i, t ->
+                        InsightDayRow(
+                            t, names, people, dayRowSlot(i, list.size),
+                            onOpen = { onOpen(t) }, onHide = { hideTarget = t }
+                        )
                     }
-                    items(list, key = { it.id }) { t -> line(t) }
+                    if (dayIndex != days.lastIndex) item(key = "gap-$date") { Spacer(Modifier.height(12.dp)) }
                 }
             } else {
-                items(filtered, key = { it.id }) { t -> line(t) }
+                itemsIndexed(filtered, key = { _, t -> t.id }) { i, t ->
+                    InsightFlatRow(
+                        t, names, people,
+                        divider = i != filtered.lastIndex,
+                        onOpen = { onOpen(t) }, onHide = { hideTarget = t }
+                    )
+                }
             }
         }
     }
@@ -989,9 +1015,9 @@ private fun DrillFilters(
 private fun DrillPill(label: String, active: Boolean, trailing: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Row(
-        Modifier.clip(shape)
+        Modifier.clickable(onClick = onClick).minimumInteractiveComponentSize()
+            .clip(shape)
             .then(if (active) Modifier.background(L.accent) else Modifier.border(1.dp, L.border, shape).background(L.surface))
-            .clickable(onClick = onClick)
             .padding(start = 14.dp, end = if (trailing) 8.dp else 14.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1007,7 +1033,8 @@ private fun DrillPill(label: String, active: Boolean, trailing: Boolean = false,
 private fun DrillAddPill(onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Row(
-        Modifier.clip(shape).border(1.dp, L.border, shape).background(L.surface).clickable(onClick = onClick)
+        Modifier.clickable(onClick = onClick).minimumInteractiveComponentSize()
+            .clip(shape).border(1.dp, L.border, shape).background(L.surface)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1096,27 +1123,27 @@ private fun txnTitle(t: Txn, names: Map<Long, String>, people: Map<Long, String>
     else -> t.note.trim().ifBlank { t.merchant.trim() }.ifBlank { t.category }.ifBlank { "Entry" }
 }
 
-private fun txnSub(t: Txn, title: String, names: Map<Long, String>): String = buildList {
-    add(cashDayFromMillis(t.date))
-    if (t.type != "TRANSFER" && t.category.isNotBlank() && t.category != title) add(t.category)
-    names[t.accountId]?.let { add(it) }
-    if (t.excludeFromBudget) add("Adjustment")
-}.joinToString(" · ")
+private fun txnSub(t: Txn, names: Map<Long, String>, grouped: Boolean): String =
+    rowSubtitleText(
+        dateMs = t.date, type = t.type, category = t.category,
+        accountName = names[t.accountId], excludeFromBudget = t.excludeFromBudget, grouped = grouped
+    )
 
 @Composable
 private fun PeriodLine(
-    t: Txn, names: Map<Long, String>, people: Map<Long, String>, onOpen: () -> Unit,
-    action: (@Composable () -> Unit)? = null
+    t: Txn, names: Map<Long, String>, people: Map<Long, String>, grouped: Boolean,
+    onOpen: () -> Unit
 ) {
     val amount = if (t.type == "INCOME") t.amount else -t.myAmount
     val title = txnTitle(t, names, people)
-    val sub = txnSub(t, title, names)
-    // Minimal ledger-style tile: head icon on the left, description in the middle, amount on the right.
-    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        // A reserved leading gutter keeps the eye in one fixed column on every row, so it never
-        // drifts with the amount width and the amounts themselves stay right-aligned as a set.
-        Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) { action?.invoke() }
-        if (action != null) Spacer(Modifier.width(2.dp))
+    val sub = txnSub(t, names, grouped)
+    // Head icon on the left, description in the middle, amount on the right. No reserved
+    // gutter: with the eye moved into the swipe panel, content starts at the normal margin.
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         HeadTile(t.category, 36.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -1127,7 +1154,201 @@ private fun PeriodLine(
         Spacer(Modifier.width(8.dp))
         Num(inrS(amount), size = 14.sp, color = when { t.type == "INCOME" -> L.green; t.type == "EXPENSE" -> L.red; else -> L.muted })
     }
-    Hairline()
+}
+
+private val INSIGHT_CARD_RADIUS = 12.dp
+
+private fun insightShape(slot: RowSlot): Shape = when (slot) {
+    RowSlot.SINGLE -> RoundedCornerShape(INSIGHT_CARD_RADIUS)
+    RowSlot.FIRST -> RoundedCornerShape(topStart = INSIGHT_CARD_RADIUS, topEnd = INSIGHT_CARD_RADIUS)
+    RowSlot.MIDDLE -> RectangleShape
+    RowSlot.LAST -> RoundedCornerShape(bottomStart = INSIGHT_CARD_RADIUS, bottomEnd = INSIGHT_CARD_RADIUS)
+}
+
+/** OLED keeps the screen black, so the card paints the screen colour; other themes use the fill. */
+@Composable
+private fun insightCardFill(): Color =
+    if (L.dayCardFill.alpha == 0f) L.bg else L.dayCardFill
+
+@Composable
+private fun insightDivider(): Color =
+    if (L.dayCardBorder.alpha > 0f) L.dayCardBorder.copy(alpha = 0.09f)
+    else L.border.copy(alpha = 0.7f)
+
+/**
+ * Draws only the outer silhouette of a segmented card: top corners on the first segment,
+ * side rails on the middle, bottom corners on the last. The straight part of the rounded
+ * rectangle is pushed outside the row and clipped, which turns one stroke into a clean
+ * single outer edge without doubling at the joins.
+ */
+private fun Modifier.insightCardOutline(slot: RowSlot, color: Color, radius: Dp): Modifier =
+    if (color.alpha == 0f) this else drawWithContent {
+        drawContent()
+        val r = radius.toPx()
+        val stroke = 1.dp.toPx()
+        val half = stroke / 2f
+        val top = when (slot) {
+            RowSlot.SINGLE, RowSlot.FIRST -> half
+            RowSlot.MIDDLE, RowSlot.LAST -> -r
+        }
+        val bottom = when (slot) {
+            RowSlot.SINGLE, RowSlot.LAST -> size.height - half
+            RowSlot.FIRST, RowSlot.MIDDLE -> size.height + r
+        }
+        clipRect(0f, 0f, size.width, size.height) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(half, top),
+                size = Size(size.width - stroke, bottom - top),
+                cornerRadius = CornerRadius(r, r),
+                style = Stroke(stroke)
+            )
+        }
+    }
+
+@Composable
+private fun DayCardHeader(date: Long, net: Double, paren: Boolean) {
+    val shape = insightShape(RowSlot.FIRST)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(insightCardFill())
+            .insightCardOutline(RowSlot.FIRST, L.dayCardBorder, INSIGHT_CARD_RADIUS)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                dayHeading(date), color = L.text, fontSize = 12.sp,
+                fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp,
+                modifier = Modifier.weight(1f), maxLines = 1
+            )
+            NetPill(net, paren)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(insightDivider()))
+    }
+}
+
+/** A quiet "Net ₹X" pill: colour says the sign, position says it belongs to the day. */
+@Composable
+private fun NetPill(net: Double, paren: Boolean) {
+    val tone = netTone(net)
+    val fg = when (tone) {
+        NetTone.POSITIVE -> L.green
+        NetTone.NEGATIVE -> L.red
+        NetTone.ZERO -> L.muted
+    }
+    val bg = when (tone) {
+        NetTone.POSITIVE -> L.green.copy(alpha = 0.12f)
+        NetTone.NEGATIVE -> L.red.copy(alpha = 0.12f)
+        NetTone.ZERO -> L.border.copy(alpha = 0.35f)
+    }
+    Row(
+        Modifier.clip(CircleShape).background(bg).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Net", color = L.muted, fontSize = 11.sp, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            fmtMoney(net, paren), color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, softWrap = false, style = TextStyle(fontFeatureSettings = "tnum")
+        )
+    }
+}
+
+/**
+ * Swipe toward the start to reveal one full-height action panel. Releasing past the
+ * threshold runs exactly the same hide/unhide path the old trailing eye used.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeHideBox(
+    hidden: Boolean, shape: Shape,
+    onHide: () -> Unit, onUnhide: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = {
+            it == SwipeToDismissBoxValue.Settled || it == SwipeToDismissBoxValue.EndToStart
+        }
+    )
+    val haptics = LocalHapticFeedback.current
+    val hapticsOn = LocalHaptics.current
+    var crossed by remember { mutableStateOf(false) }
+    LaunchedEffect(state) {
+        snapshotFlow { hideThresholdCrossed(state.progress) }.collect { over ->
+            if (over && !crossed && hapticsOn) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            crossed = over
+        }
+    }
+    LaunchedEffect(state.currentValue) {
+        if (state.currentValue == SwipeToDismissBoxValue.EndToStart) {
+            if (hidden) onUnhide() else onHide()
+            state.reset()
+        }
+    }
+    Box(Modifier.fillMaxWidth().clip(shape)) {
+        SwipeToDismissBox(
+            state = state,
+            enableDismissFromStartToEnd = false,
+            enableDismissFromEndToStart = true,
+            backgroundContent = {
+                Box(Modifier.fillMaxSize().background(L.raised)) {
+                    Box(
+                        Modifier.fillMaxHeight().width(72.dp).align(Alignment.CenterEnd),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = swipeActionLabel(hidden),
+                            tint = L.muted, modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            },
+            modifier = Modifier.semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(swipeActionLabel(hidden)) {
+                        if (hidden) onUnhide() else onHide()
+                        true
+                    }
+                )
+            }
+        ) { content() }
+    }
+}
+
+@Composable
+private fun InsightDayRow(
+    t: Txn, names: Map<Long, String>, people: Map<Long, String>, slot: RowSlot,
+    hidden: Boolean = false, onOpen: () -> Unit, onHide: () -> Unit, onUnhide: () -> Unit = {}
+) {
+    val shape = insightShape(slot)
+    SwipeHideBox(hidden, shape, onHide, onUnhide) {
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(insightCardFill())
+                .insightCardOutline(slot, L.dayCardBorder, INSIGHT_CARD_RADIUS)
+        ) {
+            PeriodLine(t, names, people, grouped = true, onOpen = onOpen)
+            if (slot != RowSlot.LAST) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(insightDivider()))
+            }
+        }
+    }
+}
+
+@Composable
+private fun InsightFlatRow(
+    t: Txn, names: Map<Long, String>, people: Map<Long, String>,
+    divider: Boolean, onOpen: () -> Unit, onHide: () -> Unit
+) {
+    SwipeHideBox(false, RectangleShape, onHide, {}) {
+        Column(Modifier.fillMaxWidth().background(L.bg)) {
+            PeriodLine(t, names, people, grouped = false, onOpen = onOpen)
+            if (divider) Hairline()
+        }
+    }
 }
 
 @Composable

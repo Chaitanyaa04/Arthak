@@ -51,6 +51,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -90,6 +91,9 @@ data class LedgerColors(
     val green: Color, val red: Color,
     /** Soft overspend tint: a nudge, never an alarm. */
     val warn: Color,
+    /** Grouped day cards: OLED stays black with a hairline, the other themes use a filled card. */
+    val dayCardFill: Color,
+    val dayCardBorder: Color,
     val dark: Boolean = true
 )
 
@@ -101,19 +105,22 @@ val OledColors = LedgerColors(
     bg = Color(0xFF000000), surface = Color(0xFF141414), raised = Color(0xFF202020), border = Color(0xFF3A3A3A),
     text = Color(0xFFF7F7F7), muted = Color(0xFF9C9C9C),
     accent = Color(0xFFFFFFFF), onAccent = Color(0xFF000000),
-    green = Color(0xFF4ADE80), red = Color(0xFFF87171), warn = Color(0xFFE0A07A)
+    green = Color(0xFF4ADE80), red = Color(0xFFF87171), warn = Color(0xFFE0A07A),
+    dayCardFill = Color.Transparent, dayCardBorder = Color.White.copy(alpha = 0.14f)
 )
 val PaperColors = LedgerColors(
     bg = Color(0xFFFAFAFA), surface = Color(0xFFFFFFFF), raised = Color(0xFFF2F2F2), border = Color(0xFFDCDCDC),
     text = Color(0xFF111111), muted = Color(0xFF5F5F5F),
     accent = Color(0xFF000000), onAccent = Color(0xFFFFFFFF),
-    green = Color(0xFF2E7D32), red = Color(0xFFB91C1C), warn = Color(0xFFA8532B), dark = false
+    green = Color(0xFF2E7D32), red = Color(0xFFB91C1C), warn = Color(0xFFA8532B),
+    dayCardFill = Color(0xFFFFFFFF), dayCardBorder = Color.Transparent, dark = false
 )
 val SoftDarkColors = LedgerColors(
     bg = Color(0xFF111214), surface = Color(0xFF1B1D21), raised = Color(0xFF282C33), border = Color(0xFF42464F),
     text = Color(0xFFECECEC), muted = Color(0xFFA5A5A5),
     accent = Color(0xFFE8E8E8), onAccent = Color(0xFF111214),
-    green = Color(0xFF6EE7A0), red = Color(0xFFF87171), warn = Color(0xFFE0A07A)
+    green = Color(0xFF6EE7A0), red = Color(0xFFF87171), warn = Color(0xFFE0A07A),
+    dayCardFill = Color(0xFF282C33), dayCardBorder = Color.Transparent
 )
 
 val LocalLedger = staticCompositionLocalOf { OledColors }
@@ -1018,7 +1025,7 @@ fun Field(
     label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
     kb: KeyboardType = KeyboardType.Text, size: TextUnit = 16.sp, secret: Boolean = false,
     focus: FocusRequester? = null, imeAction: ImeAction = ImeAction.Done,
-    autoFocus: Boolean = false
+    autoFocus: Boolean = false, capitalization: KeyboardCapitalization = KeyboardCapitalization.None
 ) {
     val ownFocus = remember { FocusRequester() }
     val target = focus ?: ownFocus
@@ -1037,7 +1044,8 @@ fun Field(
             cursorBrush = SolidColor(L.text),
             keyboardOptions = KeyboardOptions(
                 keyboardType = if (secret) KeyboardType.Password else kb,
-                imeAction = imeAction
+                imeAction = imeAction,
+                capitalization = capitalization
             ),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp)
