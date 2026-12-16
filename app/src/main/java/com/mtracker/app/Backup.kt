@@ -64,6 +64,8 @@ private data class ParsedBackup(
     /** Optional in schema 8: older backups simply have no card cycle or statement metadata. */
     val cardCycles: List<CardCycleSetting>,
     val statementMetas: List<StatementMeta>,
+    /** Optional in schema 9: older backups rebuild commitments from heads on first open. */
+    val commitments: List<Commitment>,
     val photos: Map<String, String>
 )
 
@@ -160,6 +162,7 @@ object BackupManager {
             val groups = d.allGroups(); val groupMembers = d.allGroupMembers(); val groupDebts = d.allGroupDebts()
             val trips = d.allTrips(); val tripMembers = d.allTripMembers(); val tripDebts = d.allTripDebts()
             val cardCycles = d.allCardCycleSettings(); val statementMetas = d.allStatementMetas()
+            val commitments = d.allCommitments()
             val photos = JSONObject()
             persons.forEach { person ->
                 val name = person.photoUri
@@ -169,7 +172,7 @@ object BackupManager {
                 }
             }
             JSONObject().apply {
-                put("app", "Arthak"); put("schema", 8); put("exportedAt", System.currentTimeMillis())
+                put("app", "Arthak"); put("schema", 9); put("exportedAt", System.currentTimeMillis())
                 put("accounts", JSONArray().also { a -> accs.forEach {
                     a.put(JSONObject().put("id", it.id).put("name", it.name).put("type", it.type)
                         .put("opening", it.openingBalance).put("color", it.color)
@@ -180,7 +183,8 @@ object BackupManager {
                         .put("note", it.note).put("date", it.date).put("category", HeadsMath.cleanName(it.category)).put("account", it.accountId)
                         .put("to", it.toAccountId ?: JSONObject.NULL).put("tag", it.tag).put("exclude", it.excludeFromBudget).put("created", it.createdAt)
                         .put("person", it.personId).put("owed", it.owed).put("from", it.routeFrom).put("toPlace", it.routeTo).put("items", it.items)
-                        .put("trip", it.tripId))
+                        .put("trip", it.tripId).put("commitment", it.commitmentId)
+                        .put("optOut", it.commitmentOptOut).put("refund", it.isRefund))
                 } })
                 put("persons", JSONArray().also { a -> persons.forEach {
                     a.put(JSONObject().put("id", it.id).put("name", PeopleMath.name(it.name)).put("rel", it.relation).put("phone", it.phone)
@@ -190,7 +194,8 @@ object BackupManager {
                 put("budgets", JSONArray().also { a -> budgets.forEach { a.put(JSONObject().put("name", HeadsMath.cleanName(it.name)).put("amount", it.amount)) } })
                 put("categories", JSONArray().also { a -> cats.forEach {
                     a.put(JSONObject().put("name", HeadsMath.cleanName(it.name)).put("kind", it.kind).put("icon", it.icon)
-                        .put("order", it.sortOrder).put("hidden", it.hidden))
+                        .put("order", it.sortOrder).put("hidden", it.hidden)
+                        .put("role", it.budgetRole).put("dueDay", it.dueDay).put("excluded", it.budgetExcluded))
                 } })
                 put("recurring", JSONArray().also { a -> recs.forEach {
                     a.put(JSONObject().put("id", it.id).put("type", it.type).put("amount", it.amount).put("merchant", it.merchant)
@@ -208,7 +213,8 @@ object BackupManager {
                         .put("note", it.note).put("date", it.date).put("category", HeadsMath.cleanName(it.category)).put("account", it.accountId)
                         .put("to", it.toAccountId ?: JSONObject.NULL).put("tag", it.tag).put("exclude", it.excludeFromBudget).put("created", it.createdAt)
                         .put("person", it.personId).put("owed", it.owed).put("from", it.routeFrom).put("toPlace", it.routeTo).put("items", it.items)
-                        .put("trip", it.tripId).put("deletedAt", it.deletedAt))
+                        .put("trip", it.tripId).put("deletedAt", it.deletedAt)
+                        .put("commitment", it.commitmentId).put("optOut", it.commitmentOptOut).put("refund", it.isRefund))
                 } })
                 put("history", JSONArray().also { a -> history.forEach {
                     a.put(JSONObject().put("id", it.id).put("entity", it.entity).put("entityId", it.entityId)
@@ -249,6 +255,11 @@ object BackupManager {
                     a.put(JSONObject().put("account", it.accountId).put("end", it.periodEnd)
                         .put("minimum", it.minimumDue ?: JSONObject.NULL))
                 } })
+                put("commitments", JSONArray().also { a -> commitments.forEach {
+                    a.put(JSONObject().put("id", it.id).put("name", HeadsMath.cleanName(it.name))
+                        .put("month", it.month).put("amount", it.amount)
+                        .put("dueDay", it.dueDay).put("created", it.createdAt))
+                } })
             }.toString()
         }
     }
@@ -259,7 +270,7 @@ object BackupManager {
         val o = JSONObject(json)
         val schema = o.optInt("schema", 2)
         require(o.optString("app") in listOf("Arthak", "M_Tracker")) { "Not an Arthak backup." }
-        require(schema in 2..8) { "Unsupported backup version." }
+        require(schema in 2..9) { "Unsupported backup version." }
 
         fun JSONObject.toOrNull(k: String): Long? = if (isNull(k)) null else getLong(k)
         fun JSONObject.doubleOrNull(k: String): Double? = if (isNull(k)) null else getDouble(k)
@@ -291,6 +302,7 @@ object BackupManager {
         val tripDebtArr = o.optJSONArray("tripDebts") ?: JSONArray()
         val cardCycleArr = o.optJSONArray("cardCycles") ?: JSONArray()
         val statementMetaArr = o.optJSONArray("statementMetas") ?: JSONArray()
+        val commitmentArr = o.optJSONArray("commitments") ?: JSONArray()
 
         require(accArr.length() in 1..MAX_ACCOUNTS) { "Invalid account count in backup." }
         require(txnArr.length() <= MAX_TXNS) { "Backup exceeds maximum transaction count." }
@@ -301,6 +313,7 @@ object BackupManager {
         require(groupArr.length() <= MAX_OTHER && groupMemberArr.length() <= MAX_TXNS && groupDebtArr.length() <= MAX_TXNS) { "Backup exceeds group limits." }
         require(tripArr.length() <= MAX_OTHER && tripMemberArr.length() <= MAX_TXNS && tripDebtArr.length() <= MAX_TXNS) { "Backup exceeds event limits." }
         require(cardCycleArr.length() <= MAX_OTHER && statementMetaArr.length() <= MAX_OTHER) { "Backup exceeds card limits." }
+        require(commitmentArr.length() <= MAX_OTHER) { "Backup exceeds commitment limits." }
 
         val accs = (0 until accArr.length()).map { accArr.getJSONObject(it) }.map {
             val name = it.getString("name").trim()
@@ -377,25 +390,59 @@ object BackupManager {
                 HeadsMath.cleanName(it.getString("category")), accId, toId, it.getString("tag").take(60), it.getBoolean("exclude"),
                 it.optLong("created", 0).coerceIn(0L, MAX_EPOCH_MS), pid, owed,
                 it.optString("from", "").take(100), it.optString("toPlace", "").take(100), cleanItems(it.optString("items", "").take(8_000)),
-                it.optLong("trip", 0)
+                it.optLong("trip", 0),
+                it.optLong("commitment", 0).coerceAtLeast(0L),
+                it.optBoolean("optOut", false),
+                it.optBoolean("refund", false)
             )
         }
 
-        val budgets = (0 until budgetArr.length()).map { budgetArr.getJSONObject(it) }.map {
+        val budgets0 = (0 until budgetArr.length()).map { budgetArr.getJSONObject(it) }.map {
             val amt = requireFinite(it.getDouble("amount"), "budget")
             require(amt > 0.0) { "Budget amount must be positive." }
             Budget(HeadsMath.cleanName(it.getString("name")), amt)
         }
 
-        val cats = (0 until catArr.length()).map { idx -> idx to catArr.getJSONObject(idx) }.map { (idx, it) ->
+        val catsRaw = (0 until catArr.length()).map { idx -> idx to catArr.getJSONObject(idx) }.map { (idx, it) ->
             val kind = it.getString("kind").trim().uppercase()
             require(kind in CAT_KINDS) { "Invalid category kind." }
             val name = HeadsMath.cleanName(it.getString("name"))
             require(name.isNotEmpty()) { "Invalid head name." }
             // Legacy backups did not store head order, so their file order becomes the order.
             val order = it.optInt("order", idx).coerceIn(0, MAX_OTHER)
-            Category(name, kind, it.optString("icon", "").take(32), order, it.optBoolean("hidden", false))
+            val role = it.optString("role", BudgetRole.OPEN).uppercase()
+                .takeIf { r -> r in setOf(BudgetRole.COMMITTED, BudgetRole.PLANNED, BudgetRole.OPEN) } ?: BudgetRole.OPEN
+            Category(
+                name, kind, it.optString("icon", "").take(32), order, it.optBoolean("hidden", false),
+                budgetRole = role, dueDay = it.optInt("dueDay", 0).coerceIn(0, 31),
+                budgetExcluded = it.optBoolean("excluded", false)
+            )
         }
+        // Before schema 9 a monthly cap lived only in budgets, so it becomes Planned again.
+        val legacyCapNames = budgets0
+            .filter { it.name != OVERALL && !it.name.startsWith(DAY_PREFIX) }
+            .map { it.name }.toSet()
+        val cats = if (schema >= 9) catsRaw else catsRaw.map { c ->
+            if (c.kind == "EXPENSE" && c.name in legacyCapNames) c.copy(budgetRole = BudgetRole.PLANNED) else c
+        }
+        // A pre-schema-9 backup has no overall value. Seed one exactly like the upgrade does.
+        val budgets = if (schema < 9 && budgets0.none { it.name == OVERALL }) {
+            val plannedSum = budgets0
+                .filter { b -> b.name != OVERALL && !b.name.startsWith(DAY_PREFIX) }
+                .sumOf { it.amount }
+            val zone = java.time.ZoneId.systemDefault()
+            val thisMonth = LocalDate.now().withDayOfMonth(1)
+            val from = thisMonth.minusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val to = thisMonth.atStartOfDay(zone).toInstant().toEpochMilli()
+            val openNames = cats.asSequence()
+                .filter { it.kind == "EXPENSE" && it.budgetRole == BudgetRole.OPEN }
+                .map { it.name }.toSet()
+            val openSpend = txns.asSequence()
+                .filter { it.type == "EXPENSE" && !it.excludeFromBudget && !it.isRefund && it.date in from until to && it.category in openNames }
+                .sumOf { it.myAmount }
+            val seeded = seedMonthlyBudget(null, plannedSum, openSpend)
+            if (seeded > 0.0) budgets0 + Budget(OVERALL, seeded) else budgets0
+        } else budgets0
 
         val recs = (0 until recArr.length()).map { recArr.getJSONObject(it) }.map {
             val type = it.getString("type").trim().uppercase()
@@ -456,7 +503,10 @@ object BackupManager {
                 it.optLong("created", 0).coerceIn(0L, MAX_EPOCH_MS), pid,
                 owed,
                 it.optString("from", "").take(100), it.optString("toPlace", "").take(100), cleanItems(it.optString("items", "").take(8_000)), deletedAt,
-                it.optLong("trip", 0)
+                it.optLong("trip", 0),
+                it.optLong("commitment", 0).coerceAtLeast(0L),
+                it.optBoolean("optOut", false),
+                it.optBoolean("refund", false)
             )
         }
 
@@ -572,6 +622,19 @@ object BackupManager {
             }
             StatementMeta(account, end, minimum)
         }
+        val commitments = (0 until commitmentArr.length()).map { commitmentArr.getJSONObject(it) }.map {
+            val name = HeadsMath.cleanName(it.getString("name"))
+            require(name.isNotEmpty()) { "Invalid commitment head." }
+            val month = it.optString("month", "")
+            require(month.matches(Regex("\\d{4}-\\d{2}"))) { "Invalid commitment month." }
+            val amount = requireFinite(it.getDouble("amount"), "commitment amount")
+            require(amount > 0.0 && amount <= 1_000_000_000.0) { "Invalid commitment amount." }
+            Commitment(
+                it.getLong("id"), name, month, amount,
+                it.optInt("dueDay", 0).coerceIn(0, 31),
+                it.optLong("created", 0L).coerceIn(0L, MAX_EPOCH_MS)
+            )
+        }
 
         fun requireUnique(ids: List<Long>, label: String) {
             require(ids.size == ids.toSet().size) { "Duplicate $label id in backup." }
@@ -594,6 +657,8 @@ object BackupManager {
         require(marks.map { it.date }.toSet().size == marks.size) { "Duplicate day mark in backup." }
         require(cardCycles.map { it.accountId to it.effectiveFrom }.toSet().size == cardCycles.size) { "Duplicate card cycle in backup." }
         require(statementMetas.map { it.accountId to it.periodEnd }.toSet().size == statementMetas.size) { "Duplicate statement metadata in backup." }
+        requireUnique(commitments.map { it.id }, "commitment")
+        require(commitments.map { it.name to it.month }.toSet().size == commitments.size) { "Duplicate commitment in backup." }
         require((txns.map { it.id }.toSet() intersect deleted.map { it.id }.toSet()).isEmpty()) {
             "Transaction id is also used in the recycle bin."
         }
@@ -639,7 +704,7 @@ object BackupManager {
 
         return ParsedBackup(o.optLong("exportedAt", 0L), accs, txns, persons, budgets, cats, recs, pending, marks,
             deleted, history, groups, groupMembers, groupDebts, trips, tripMembers, tripDebts,
-            cardCycles, statementMetas, photos)
+            cardCycles, statementMetas, commitments, photos)
     }
 
     /** Validate and summarise before asking the user to confirm a restore. */
@@ -665,7 +730,7 @@ object BackupManager {
             d.clearCategories(); d.clearPending(); d.clearDayMarks(); d.clearDeletedTxnsAll(); d.clearHistory()
             d.clearGroupDebts(); d.clearGroupMembers(); d.clearGroups()
             d.clearTripDebts(); d.clearTripMembers(); d.clearTrips()
-            d.clearAllCardCycleSettings(); d.clearAllStatementMetas()
+            d.clearAllCardCycleSettings(); d.clearAllStatementMetas(); d.clearCommitments()
             b.accounts.forEach { d.insertAccount(it) }
             b.txns.forEach { d.insert(it) }
             b.budgets.forEach { d.upsertBudget(it) }
@@ -685,6 +750,10 @@ object BackupManager {
             b.tripDebts.forEach { d.insertTripDebt(it) }
             b.cardCycles.forEach { d.upsertCardCycleSetting(it) }
             b.statementMetas.forEach { d.upsertStatementMeta(it) }
+            b.commitments.forEach {
+                runCatching { d.insertCommitment(it) }
+                    .onFailure { _ -> d.upsertCommitment(it) }
+            }
         }
         b.txns.size
     }

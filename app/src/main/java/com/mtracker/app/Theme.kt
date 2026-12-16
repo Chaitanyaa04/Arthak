@@ -7,6 +7,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -936,6 +937,132 @@ private fun SafeTodayBlock(
         ThinProgress(
             limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 4.dp,
             fill = if (over) L.red else L.accent, track = L.border.copy(alpha = 0.45f)
+        )
+    }
+}
+
+/**
+ * Home TODAY with the Committed / Planned / Open budget: the balance stays the top line and
+ * Safe today follows. Both numbers glide on a 400 ms ease-out when a commitment is settled;
+ * nothing else on the screen animates.
+ */
+@Composable
+fun HomeBudgetCard(
+    summary: MonthlyBudget,
+    net: Double, moneyIn: Double, moneyOut: Double, parens: Boolean,
+    adjusted: Boolean, showBudget: Boolean,
+    onModeChange: (Boolean) -> Unit, onOpenBudgets: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(20.dp)
+    val safeTarget = if (adjusted) summary.adjustedSafe else summary.evenSafe
+    val safe by animateFloatAsState(
+        targetValue = safeTarget.toFloat(),
+        animationSpec = tween(400, easing = LinearOutSlowInEasing),
+        label = "safeToday"
+    )
+    val yours by animateFloatAsState(
+        targetValue = summary.yoursToSpend.toFloat(),
+        animationSpec = tween(400, easing = LinearOutSlowInEasing),
+        label = "yoursToSpend"
+    )
+    val aside by animateFloatAsState(
+        targetValue = summary.setAside.toFloat(),
+        animationSpec = tween(400, easing = LinearOutSlowInEasing),
+        label = "setAside"
+    )
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(L.surface)
+            .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(16.dp)
+    ) {
+        BalanceBlock(net, moneyIn, moneyOut, parens)
+        if (!showBudget) return@Column
+        Spacer(Modifier.height(12.dp))
+        Hairline()
+        Spacer(Modifier.height(12.dp))
+        if (!summary.hasBudget) {
+            Text(
+                "Set your monthly budget",
+                color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)
+                    .padding(vertical = 6.dp)
+            )
+            Text(
+                "One number for the month. Every head stays Open until you plan it.",
+                color = L.muted, fontSize = 12.sp
+            )
+            return@Column
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val sideBySide = maxWidth >= 240.dp && LocalDensity.current.fontScale <= 1.35f
+            if (sideBySide) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Cap("Safe today", color = L.text)
+                        InfoTip(
+                            "What is yours to spend, spread over the days left.",
+                            points = listOf(
+                                "Yours to spend is what remains after unpaid commitments.",
+                                "Actual spreads that number over the days left.",
+                                "Even keeps the same share for every day of the month."
+                            )
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    ModeSwitch(adjusted, onModeChange, compact = true)
+                }
+            } else {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Cap("Safe today", color = L.text)
+                        InfoTip(
+                            "What is yours to spend, spread over the days left.",
+                            points = listOf(
+                                "Yours to spend is what remains after unpaid commitments.",
+                                "Actual spreads that number over the days left.",
+                                "Even keeps the same share for every day of the month."
+                            )
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    ModeSwitch(adjusted, onModeChange, compact = true)
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        val safeValue = safe.toDouble()
+        Text(
+            if (safeValue < -0.004) "−" + magnitudeAmount(-safeValue) else magnitudeAmount(safeValue),
+            color = if (safeValue < -0.004) L.red else L.green,
+            fontSize = 24.sp, fontWeight = FontWeight.Light,
+            style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Yours to spend ${magnitudeAmount(yours.toDouble())}",
+            color = L.muted, fontSize = 12.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 2
+        )
+        Spacer(Modifier.height(2.dp))
+        val days = summary.daysLeft
+        val dayWord = if (days == 1) "day" else "days"
+        val setAside = aside.toDouble()
+        Text(
+            buildAnnotatedString {
+                append("$days $dayWord left")
+                if (setAside > 0.5) {
+                    append(" · ")
+                    append("${magnitudeAmount(setAside)} set aside for commitments")
+                }
+            },
+            color = L.muted, fontSize = 12.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 2
+        )
+        Spacer(Modifier.height(8.dp))
+        ThinProgress(
+            summary.totalSpent, summary.budget.coerceAtLeast(0.0001), height = 4.dp,
+            fill = if (summary.remaining < -0.004) L.red else L.accent,
+            track = L.border.copy(alpha = 0.45f)
         )
     }
 }

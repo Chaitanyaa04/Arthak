@@ -2,6 +2,7 @@ package com.mtracker.app
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /** type: BANK | CASH | CARD | WALLET | UPI (legacy wallet) or a custom label. Cards carry a negative balance when money is owed. */
@@ -36,8 +37,21 @@ data class Txn(
     val routeFrom: String = "",
     val routeTo: String = "",
     val items: String = "",
-    @ColumnInfo(defaultValue = "0") val tripId: Long = 0
+    @ColumnInfo(defaultValue = "0") val tripId: Long = 0,
+    /** The month's commitment this expense settles; 0 means "decide automatically". */
+    @ColumnInfo(defaultValue = "0") val commitmentId: Long = 0,
+    /** Set from "Not this commitment": never auto-link this row to its head's commitment. */
+    @ColumnInfo(defaultValue = "0") val commitmentOptOut: Boolean = false,
+    /** Money coming back in an expense head: it reduces that head's spend instead of adding. */
+    @ColumnInfo(defaultValue = "0") val isRefund: Boolean = false
 )
+
+/** Budget roles are stored on the expense head, not on the amount. */
+object BudgetRole {
+    const val COMMITTED = "COMMITTED"
+    const val PLANNED = "PLANNED"
+    const val OPEN = "OPEN"
+}
 
 /** name = category name, or "__overall__" for the overall monthly budget. */
 @Entity(tableName = "budgets")
@@ -82,7 +96,28 @@ data class Recurring(
 data class Category(
     val name: String, val kind: String, val icon: String = "",
     @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0,
-    @ColumnInfo(defaultValue = "0") val hidden: Boolean = false
+    @ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
+    /** COMMITTED | PLANNED | OPEN; only expense heads use it. */
+    @ColumnInfo(defaultValue = "'OPEN'") val budgetRole: String = BudgetRole.OPEN,
+    /** Optional day of month this commitment is due; 0 means no day. */
+    @ColumnInfo(defaultValue = "0") val dueDay: Int = 0,
+    /** Keep this head's spending out of the monthly budget without hiding it. */
+    @ColumnInfo(defaultValue = "0") val budgetExcluded: Boolean = false
+)
+
+/**
+ * One month of a committed head: the amount set aside for that month, plus the day it is due.
+ * Rows are created lazily for the month they are needed in, so history starts when you start.
+ */
+@Entity(tableName = "commitments", indices = [Index(value = ["name", "month"], unique = true)])
+data class Commitment(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** yyyy-MM in the device's time zone. */
+    val month: String,
+    val amount: Double,
+    @ColumnInfo(defaultValue = "0") val dueDay: Int = 0,
+    val createdAt: Long = 0
 )
 
 /** A day you confirmed "no spending", so it still counts toward your streak. */
@@ -121,7 +156,10 @@ data class DeletedTxn(
     val routeTo: String = "",
     val items: String = "",
     val deletedAt: Long,
-    @ColumnInfo(defaultValue = "0") val tripId: Long = 0
+    @ColumnInfo(defaultValue = "0") val tripId: Long = 0,
+    @ColumnInfo(defaultValue = "0") val commitmentId: Long = 0,
+    @ColumnInfo(defaultValue = "0") val commitmentOptOut: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val isRefund: Boolean = false
 )
 
 /** A rare occasion (trip, dinner, party) whose bill is split between selected people. */

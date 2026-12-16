@@ -653,6 +653,8 @@ fun AddEditTransactionSheet(
     var toId by rememberSaveable(d.id) { mutableLongStateOf(d.toAccountId) }
     var tag by rememberSaveable(d.id) { mutableStateOf(d.tag) }
     var exclude by rememberSaveable(d.id) { mutableStateOf(d.exclude) }
+    var isRefund by rememberSaveable(d.id) { mutableStateOf(d.isRefund) }
+    var commitmentOptOut by rememberSaveable(d.id) { mutableStateOf(d.commitmentOptOut) }
     var repeat by rememberSaveable(d.id) { mutableStateOf(d.repeat) }
     var routeFrom by rememberSaveable(d.id) { mutableStateOf(d.routeFrom) }
     var routeTo by rememberSaveable(d.id) { mutableStateOf(d.routeTo) }
@@ -721,7 +723,8 @@ fun AddEditTransactionSheet(
     } else {
         type != d.type || amount != d.amount || merchant != d.merchant || note != d.note ||
             date != d.date || category != d.category || accId != d.accountId || toId != d.toAccountId ||
-            tag != d.tag || exclude != d.exclude || repeat != d.repeat || routeFrom != d.routeFrom ||
+            tag != d.tag || exclude != d.exclude || isRefund != d.isRefund ||
+            commitmentOptOut != d.commitmentOptOut || repeat != d.repeat || routeFrom != d.routeFrom ||
             routeTo != d.routeTo || peopleSel != initialPicked ||
             incomePeopleSel != initialIncome.toSet() || incomeSettle ||
             shares != initialShares.filterKeys { it != 0L }.mapValues { fmtAmt(it.value) }
@@ -787,7 +790,7 @@ fun AddEditTransactionSheet(
     fun fill(t: Txn) {
         merchant = t.merchant; note = t.note; amount = fmtAmt(t.amount); category = t.category
         accId = t.accountId; tag = t.tag; catTouched = true; accTouched = true
-        exclude = t.excludeFromBudget; tripId = t.tripId
+        exclude = t.excludeFromBudget; isRefund = t.isRefund; commitmentOptOut = t.commitmentOptOut; tripId = t.tripId
         val sp = parseSplit(t.items)
         val bill = parseItems(t.items)
         items.clear(); items.addAll(bill.first.ifEmpty { listOf(LineItem(), LineItem()) })
@@ -1131,7 +1134,14 @@ fun AddEditTransactionSheet(
     }
 
     val excludeField: @Composable () -> Unit = {
-        if (type == "EXPENSE") SwitchRow("Exclude from budget", exclude) { exclude = it }
+        if (type == "EXPENSE") {
+            SwitchRow("Exclude from budget", exclude) { exclude = it }
+            SwitchRow("Refund", isRefund) { isRefund = it }
+            val budgetHead = heads.firstOrNull { it.kind == "EXPENSE" && it.name == category }
+            if (budgetHead?.budgetRole == BudgetRole.COMMITTED && !budgetHead.budgetExcluded) {
+                SwitchRow("Not this commitment", commitmentOptOut) { commitmentOptOut = it }
+            }
+        }
     }
 
     val repeatField: @Composable () -> Unit = {
@@ -1365,6 +1375,9 @@ fun AddEditTransactionSheet(
                             category = if (type == "TRANSFER") "Transfer" else category,
                             accountId = accId, toAccountId = if (type == "TRANSFER") toId else null,
                             tag = tag.trim(), excludeFromBudget = exclude && type == "EXPENSE",
+                            isRefund = isRefund && type == "EXPENSE",
+                            commitmentOptOut = commitmentOptOut && type == "EXPENSE",
+                            commitmentId = d.commitmentId,
                             personId = if (type == "INCOME") incomePayer else 0L, owed = 0.0,
                             routeFrom = if (showTrip) routeFrom.trim() else "", routeTo = if (showTrip) routeTo.trim() else "",
                             items = packedWithPeople, tripId = if (type == "TRANSFER") 0L else tripId,

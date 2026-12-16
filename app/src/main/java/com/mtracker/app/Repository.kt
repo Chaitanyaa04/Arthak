@@ -28,6 +28,7 @@ class Repository(private val db: AppDatabase) {
     val txns = d.transactions()
     val accounts = d.accounts()
     val budgets = d.budgets()
+    val commitments = d.commitments()
     val pending = d.pending()
     val recurring = d.recurring()
     val categories = d.categories()
@@ -50,20 +51,23 @@ class Repository(private val db: AppDatabase) {
         .put("to", toAccountId ?: JSONObject.NULL).put("tag", tag).put("exclude", excludeFromBudget)
         .put("created", createdAt).put("person", personId).put("owed", owed)
         .put("from", routeFrom).put("toPlace", routeTo).put("items", items).put("trip", tripId)
+        .put("commitment", commitmentId).put("refund", isRefund)
 
     private fun Txn.asDeleted() = DeletedTxn(
         id = id, type = type, amount = amount, merchant = merchant, note = note, date = date,
         category = category, accountId = accountId, toAccountId = toAccountId, tag = tag,
         excludeFromBudget = excludeFromBudget, createdAt = createdAt, personId = personId,
         owed = owed, routeFrom = routeFrom, routeTo = routeTo, items = items, tripId = tripId,
-        deletedAt = System.currentTimeMillis()
+        deletedAt = System.currentTimeMillis(),
+        commitmentId = commitmentId, commitmentOptOut = commitmentOptOut, isRefund = isRefund
     )
 
     private fun DeletedTxn.asTxn() = Txn(
         id = id, type = type, amount = amount, merchant = merchant, note = note, date = date,
         category = category, accountId = accountId, toAccountId = toAccountId, tag = tag,
         excludeFromBudget = excludeFromBudget, createdAt = createdAt, personId = personId,
-        owed = owed, routeFrom = routeFrom, routeTo = routeTo, items = items, tripId = tripId
+        owed = owed, routeFrom = routeFrom, routeTo = routeTo, items = items, tripId = tripId,
+        commitmentId = commitmentId, commitmentOptOut = commitmentOptOut, isRefund = isRefund
     )
 
     private suspend fun record(entity: String, id: Long, action: String, payload: String) {
@@ -92,21 +96,47 @@ class Repository(private val db: AppDatabase) {
         if (next >= 0.0 && next <= 1_000_000_000.0) d.updateTrip(trip.copy(spent = next))
     }
 
+    /**
+     * A committed expense settles that month's commitment. The commitment row is created lazily
+     * from the head's current amount, so a backdated entry in a month with no row still links.
+     * Income, transfers and people rows never carry a commitment.
+     */
+    private suspend fun linked(t: Txn): Txn {
+        if (t.type != "EXPENSE") return t.copy(commitmentId = 0, commitmentOptOut = false, isRefund = false)
+        if (t.commitmentOptOut || t.excludeFromBudget || t.isRefund) return t.copy(commitmentId = 0)
+        val head = d.categoryByName(t.category, "EXPENSE")
+        if (head == null || head.budgetExcluded || head.budgetRole != BudgetRole.COMMITTED) {
+            return t.copy(commitmentId = 0)
+        }
+        val month = monthKeyOf(t.date)
+        val existing = d.commitmentFor(t.category, month)
+        if (existing != null) return t.copy(commitmentId = existing.id)
+        val amount = d.allBudgets().firstOrNull { it.name == t.category }?.amount ?: 0.0
+        val id = d.insertCommitment(
+            Commitment(
+                name = t.category, month = month, amount = round2(amount),
+                dueDay = head.dueDay, createdAt = System.currentTimeMillis()
+            )
+        )
+        return t.copy(commitmentId = id)
+    }
+
     suspend fun save(t: Txn): Long = db.withTransaction {
-        if (t.id == 0L) {
-            val row = if (t.createdAt == 0L) t.copy(createdAt = System.currentTimeMillis()) else t
-            val id = d.insert(row)
-            adjustTripSpent(row, row.amount)
+        val row = linked(t)
+        if (row.id == 0L) {
+            val stamped = if (row.createdAt == 0L) row.copy(createdAt = System.currentTimeMillis()) else row
+            val id = d.insert(stamped)
+            adjustTripSpent(stamped, stamped.amount)
             id
         } else {
-            val old = d.txnById(t.id)
-            if (old != null && old != t) record("TXN", t.id, "EDIT", old.asJson().toString())
-            val keepCreated = if (t.createdAt == 0L) old?.createdAt ?: System.currentTimeMillis() else t.createdAt
-            val row = t.copy(createdAt = keepCreated)
+            val old = d.txnById(row.id)
+            if (old != null && old != row) record("TXN", row.id, "EDIT", old.asJson().toString())
+            val keepCreated = if (row.createdAt == 0L) old?.createdAt ?: System.currentTimeMillis() else row.createdAt
+            val next = row.copy(createdAt = keepCreated)
             if (old != null) adjustTripSpent(old, -old.amount)
-            d.update(row)
-            adjustTripSpent(row, row.amount)
-            row.id
+            d.update(next)
+            adjustTripSpent(next, next.amount)
+            next.id
         }
     }
 
@@ -352,8 +382,151 @@ class Repository(private val db: AppDatabase) {
         return "balance adjust" in text || "adjusted to current balance" in text
     }
 
-    suspend fun setBudget(name: String, amount: Double) {
-        if (amount <= 0) d.deleteBudget(name) else d.upsertBudget(Budget(name, amount))
+    /**
+     * One monthly budget B plus the three kinds of head. All writes keep the old rules true:
+     * allocations may never add up to more than B, past months are never rewritten, and a head
+     * that leaves Committed keeps its history but loses the current month's row.
+     */
+    suspend fun setOverallBudget(amount: Double) = db.withTransaction {
+        require(amount.isFinite() && amount >= 0.0) { "Enter a valid budget." }
+        val clean = round2(amount.coerceAtMost(1_000_000_000.0))
+        if (clean <= 0.0) return@withTransaction d.deleteBudget(OVERALL)
+        val (committed, planned) = allocationTotals()
+        require(allocationsFit(clean, committed, planned)) {
+            "Committed and Planned already add up to more than this budget."
+        }
+        d.upsertBudget(Budget(OVERALL, clean))
+    }
+
+    private suspend fun allocationTotals(excludeHead: String? = null): Pair<Double, Double> {
+        val amounts = d.allBudgets().associate { it.name to it.amount }
+        var committed = 0.0
+        var planned = 0.0
+        d.allCategories().filter { it.kind == "EXPENSE" && !it.budgetExcluded && it.name != excludeHead }
+            .forEach { head ->
+                val amount = amounts[head.name] ?: 0.0
+                when (head.budgetRole) {
+                    BudgetRole.COMMITTED -> committed += amount
+                    BudgetRole.PLANNED -> planned += amount
+                }
+            }
+        return committed to planned
+    }
+
+    /** Drops this month's commitment, releasing any expense that pointed at it. */
+    private suspend fun dropCurrentCommitment(name: String, month: String = monthKey()) {
+        val row = d.commitmentFor(name, month) ?: return
+        d.allTxns().filter { it.commitmentId == row.id }
+            .forEach { d.update(it.copy(commitmentId = 0, commitmentOptOut = true)) }
+        d.deleteCommitment(row.id)
+    }
+
+    /**
+     * Sets a head's role, amount (cap or commitment), optional due day and budget exclusion in one
+     * write. Switching to Committed creates this month's row immediately; leaving Committed clears
+     * only this month, so history stays honest.
+     */
+    suspend fun setHeadBudget(
+        name: String, role: String, amount: Double, dueDay: Int, excluded: Boolean
+    ) = db.withTransaction {
+        val head = d.categoryByName(name, "EXPENSE") ?: throw IllegalArgumentException("Head not found.")
+        val cleanRole = if (role == BudgetRole.COMMITTED || role == BudgetRole.PLANNED) role else BudgetRole.OPEN
+        val cleanAmount = round2(amount.coerceIn(0.0, 1_000_000_000.0))
+        require(cleanRole == BudgetRole.OPEN || cleanAmount > 0.0) { "Enter an amount for this head." }
+        val cleanDue = if (cleanRole == BudgetRole.COMMITTED) dueDay.coerceIn(0, 31) else 0
+        val budget = d.allBudgets().firstOrNull { it.name == OVERALL }?.amount ?: 0.0
+        if (budget > 0.0 && !excluded && cleanRole != BudgetRole.OPEN && cleanAmount > 0.0) {
+            val (otherCommitted, otherPlanned) = allocationTotals(excludeHead = name)
+            val committed = otherCommitted + if (cleanRole == BudgetRole.COMMITTED) cleanAmount else 0.0
+            val planned = otherPlanned + if (cleanRole == BudgetRole.PLANNED) cleanAmount else 0.0
+            require(allocationsFit(budget, committed, planned)) {
+                "Committed and Planned would add up to more than this month's budget."
+            }
+        }
+        when {
+            cleanRole == BudgetRole.OPEN || cleanAmount <= 0.0 -> d.deleteBudget(name)
+            else -> d.upsertBudget(Budget(name, cleanAmount))
+        }
+        if (cleanRole == BudgetRole.COMMITTED && !excluded && cleanAmount > 0.0) {
+            val month = monthKey()
+            val existing = d.commitmentFor(name, month)
+            if (existing == null) {
+                d.insertCommitment(
+                    Commitment(
+                        name = name, month = month, amount = cleanAmount, dueDay = cleanDue,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                d.updateCommitment(existing.id, cleanAmount, cleanDue)
+            }
+        } else if (cleanRole != BudgetRole.COMMITTED) {
+            // Leaving Committed drops only this month's row, so history stays honest.
+            dropCurrentCommitment(name)
+        }
+        d.setHeadBudget(name, cleanRole, cleanDue, excluded)
+        record(
+            "HEAD", 0L, "BUDGET",
+            JSONObject().put("head", name).put("role", cleanRole).put("amount", cleanAmount)
+                .put("dueDay", cleanDue).put("excluded", excluded).toString()
+        )
+    }
+
+    /** Keep a head's role and amount but stop counting it toward the budget. */
+    suspend fun setHeadExcluded(name: String, excluded: Boolean) = db.withTransaction {
+        val head = d.categoryByName(name, "EXPENSE") ?: return@withTransaction
+        val amount = d.allBudgets().firstOrNull { it.name == name }?.amount ?: 0.0
+        val role = if (head.budgetRole != BudgetRole.OPEN && amount <= 0.0) BudgetRole.OPEN else head.budgetRole
+        setHeadBudget(name, role, amount, head.dueDay, excluded)
+    }
+
+    /** Creates any missing commitment rows for [month]; settled history is never touched. */
+    suspend fun ensureMonthlyCommitments(month: String = monthKey()) = db.withTransaction {
+        val amounts = d.allBudgets().associate { it.name to it.amount }
+        d.allCategories().filter {
+            it.kind == "EXPENSE" && it.budgetRole == BudgetRole.COMMITTED && !it.budgetExcluded
+        }.forEach { head ->
+            val amount = amounts[head.name] ?: 0.0
+            if (amount <= 0.0) return@forEach
+            val existing = d.commitmentFor(head.name, month)
+            if (existing == null) {
+                d.insertCommitment(
+                    Commitment(
+                        name = head.name, month = month, amount = round2(amount),
+                        dueDay = head.dueDay, createdAt = System.currentTimeMillis()
+                    )
+                )
+            } else if (existing.dueDay != head.dueDay) {
+                d.updateCommitment(existing.id, existing.amount, head.dueDay)
+            }
+        }
+    }
+
+    /** "Not this commitment": unlink one expense and stop it from auto-linking again. */
+    suspend fun unlinkCommitment(id: Long) = db.withTransaction {
+        d.txnById(id)?.let { d.update(it.copy(commitmentId = 0, commitmentOptOut = true)) }
+    }
+
+    suspend fun relinkCommitment(id: Long) = db.withTransaction {
+        val t = d.txnById(id) ?: return@withTransaction
+        d.update(linked(t.copy(commitmentOptOut = false)))
+    }
+
+    /** Kept for callers that only know a name; the role decides what the amount means. */
+    suspend fun setBudget(name: String, amount: Double) = db.withTransaction {
+        if (name == OVERALL) {
+            setOverallBudget(amount)
+        } else {
+            val head = d.categoryByName(name, "EXPENSE")
+                ?: d.categoryByName(name.removePrefix(DAY_PREFIX), "EXPENSE")
+            if (head == null) {
+                if (amount <= 0) d.deleteBudget(name) else d.upsertBudget(Budget(name, amount))
+            } else if (amount <= 0) {
+                setHeadBudget(head.name, BudgetRole.OPEN, 0.0, 0, head.budgetExcluded)
+            } else {
+                setHeadBudget(head.name, head.budgetRole, amount, head.dueDay, head.budgetExcluded)
+            }
+        }
     }
 
     suspend fun saveWithRepeat(t: Txn, repeat: String, pendingId: Long): SaveOutcome = db.withTransaction {
@@ -447,12 +620,12 @@ class Repository(private val db: AppDatabase) {
             var guard = 0
             while (due <= td && guard++ < 400) {
                 d.insert(
-                    Txn(
+                    linked(Txn(
                         type = r.type, amount = r.amount, merchant = r.merchant, note = r.note, date = due,
                         category = r.category, accountId = r.accountId, toAccountId = r.toAccountId,
                         tag = r.tag, excludeFromBudget = r.excludeFromBudget,
                         createdAt = System.currentTimeMillis()
-                    )
+                    ))
                 )
                 n++
                 due = nextDate(due, r.freq)
@@ -493,7 +666,15 @@ class Repository(private val db: AppDatabase) {
         d.insertCategory(Category(clean, kind, icon, next))
     }
 
-    suspend fun deleteCategory(name: String, kind: String) = d.deleteCategory(name, kind)
+    suspend fun deleteCategory(name: String, kind: String) = db.withTransaction {
+        d.deleteCategory(name, kind)
+        if (kind == "EXPENSE") {
+            d.deleteBudget(name)
+            // A deleted head takes its monthly commitment rows with it, so a later head with the
+            // same name never inherits a stale amount.
+            d.deleteCommitments(name)
+        }
+    }
 
     /** Hidden heads stay in old transactions but leave pickers and the quick strip. */
     suspend fun setCategoryHidden(name: String, kind: String, hidden: Boolean) = db.withTransaction {
@@ -531,6 +712,7 @@ class Repository(private val db: AppDatabase) {
         d.renameTxnCategory(name, kind, clean)
         d.renameDeletedTxnCategory(name, kind, clean)
         d.renameRecurringCategory(name, kind, clean)
+        d.renameCommitments(name, clean)
         budgets.forEach { b ->
             d.deleteBudget(b.name)
             d.upsertBudget(b.copy(name = if (b.name == name) clean else DAY_PREFIX + clean))
@@ -927,16 +1109,16 @@ class Repository(private val db: AppDatabase) {
                 val date = try { LocalDate.parse(r[0].trim()).atStartOfDay(zone).toInstant().toEpochMilli() } catch (e: Exception) { continue }
                 val type = r[1].trim().uppercase()
                 if (type !in listOf("EXPENSE", "INCOME", "TRANSFER") || r[6].isBlank()) continue
-                d.insert(
-                    Txn(
-                        type = type, amount = amt,
-                        merchant = r[3].take(120), note = r[4].take(500),
-                        category = r[5].ifBlank { "Other" }.take(80), date = date,
-                        accountId = accId(r[6]),
-                        toAccountId = if (r[7].isNotBlank()) accId(r[7]) else null,
-                        tag = r[8].take(60), excludeFromBudget = r[9].trim().equals("true", true)
-                    )
+                val imported = Txn(
+                    type = type, amount = amt,
+                    merchant = r[3].take(120), note = r[4].take(500),
+                    category = r[5].ifBlank { "Other" }.take(80), date = date,
+                    accountId = accId(r[6]),
+                    toAccountId = if (r[7].isNotBlank()) accId(r[7]) else null,
+                    tag = r[8].take(60), excludeFromBudget = r[9].trim().equals("true", true)
                 )
+                // An imported expense in a Committed head settles that month like a typed one.
+                d.insert(linked(imported))
                 if (type != "TRANSFER") d.insertCategory(Category(r[5].ifBlank { "Other" }.take(80), if (type == "INCOME") "INCOME" else "EXPENSE"))
                 n++
             }

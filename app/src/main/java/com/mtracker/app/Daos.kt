@@ -74,6 +74,21 @@ interface LedgerDao {
     @Query("DELETE FROM budgets WHERE name = :name")
     suspend fun deleteBudget(name: String)
 
+    // commitments
+    @Query("SELECT * FROM commitments ORDER BY month DESC, name COLLATE NOCASE") fun commitments(): Flow<List<Commitment>>
+    @Query("SELECT * FROM commitments") suspend fun allCommitments(): List<Commitment>
+    @Query("SELECT * FROM commitments WHERE name = :name AND month = :month") suspend fun commitmentFor(name: String, month: String): Commitment?
+    @Insert suspend fun insertCommitment(c: Commitment): Long
+    @Upsert suspend fun upsertCommitment(c: Commitment)
+    @Query("UPDATE commitments SET amount = :amount, dueDay = :dueDay WHERE id = :id") suspend fun updateCommitment(id: Long, amount: Double, dueDay: Int)
+    @Query("UPDATE OR REPLACE commitments SET name = :newName WHERE name = :oldName") suspend fun renameCommitments(oldName: String, newName: String)
+    @Query("DELETE FROM commitments WHERE id = :id") suspend fun deleteCommitment(id: Long)
+    @Query("DELETE FROM commitments WHERE name = :name") suspend fun deleteCommitments(name: String)
+    @Query("DELETE FROM commitments") suspend fun clearCommitments()
+
+    @Query("UPDATE categories SET budgetRole = :role, dueDay = :dueDay, budgetExcluded = :excluded WHERE name = :name AND kind = 'EXPENSE'")
+    suspend fun setHeadBudget(name: String, role: String, dueDay: Int, excluded: Boolean): Int
+
     // pending
     @Query("SELECT * FROM pending ORDER BY time DESC") fun pending(): Flow<List<Pending>>
     @Insert suspend fun insertPending(p: Pending): Long

@@ -37,6 +37,7 @@ object ReminderNotifier {
     const val CH_CHECKIN = "checkin"
     const val CH_UPDATE = "updates"
     const val CH_CARD = "card_due"
+    const val CH_COMMIT = "commitments"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun ensureChannels(c: Context) {
@@ -73,6 +74,12 @@ object ReminderNotifier {
             NotificationChannel(CH_CARD, "Card due reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
                 description = "A quiet reminder before a credit-card bill is due. No amount is shown."
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_COMMIT, "Committed reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+                description = "A quiet reminder two days before a committed head is due. No amount is shown."
             }
         )
     }
@@ -172,6 +179,35 @@ object ReminderNotifier {
             .setContentIntent(activityPi(c, 8200, null))
         nm.notify(noticeId, b.build())
         return true
+    }
+
+    /**
+     * Two days before a committed head is due. The lock screen shows only the head name and the
+     * due day, never an amount.
+     */
+    @SuppressLint("MissingPermission")
+    fun commitmentDue(c: Context, headName: String, dueDay: Int, month: java.time.LocalDate) {
+        ensureChannels(c)
+        val nm = NotificationManagerCompat.from(c)
+        if (!nm.areNotificationsEnabled()) return
+        val due = month.withDayOfMonth(dueDay.coerceIn(1, month.lengthOfMonth()))
+        val whenText = due.format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH))
+        val pub = NotificationCompat.Builder(c, CH_COMMIT)
+            .setSmallIcon(R.drawable.ic_stat_rupee)
+            .setContentTitle("Arthak")
+            .setContentText("Committed reminder")
+            .build()
+        val id = 30000 + (("$headName|${monthKey(month)}|$dueDay".hashCode()) and 0x7fff)
+        nm.notify(id, NotificationCompat.Builder(c, CH_COMMIT)
+            .setSmallIcon(R.drawable.ic_stat_rupee)
+            .setContentTitle("$headName due $whenText")
+            .setContentText("Two days left. Open Arthak to settle or review it.")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(pub)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(activityPi(c, id, null) { putExtra(Extras.OPEN, "budgets") })
+            .build())
     }
 
     @SuppressLint("MissingPermission")

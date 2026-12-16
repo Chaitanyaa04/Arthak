@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** Broader defaults, most common first: specific details belong in a tag or custom head, not more overlapping heads. */
 val DEFAULT_EXPENSE_CATEGORIES = listOf(
@@ -189,13 +191,90 @@ val MIGRATION_10_11 = object : Migration(10, 11) {
     }
 }
 
+/**
+ * v12: Committed / Planned / Open budgets. Additive only: every existing row survives.
+ *
+ * Existing monthly caps become Planned with the same cap, daily-only caps become a monthly
+ * Planned cap of daily × days this month (the old D| row stays for backups), everything else
+ * stays Open, and B is seeded once from the old overall value or from a quiet estimate.
+ */
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE transactions ADD COLUMN commitmentId INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN commitmentOptOut INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN isRefund INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE deleted_txns ADD COLUMN commitmentId INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE deleted_txns ADD COLUMN commitmentOptOut INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE deleted_txns ADD COLUMN isRefund INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE categories ADD COLUMN budgetRole TEXT NOT NULL DEFAULT 'OPEN'")
+        db.execSQL("ALTER TABLE categories ADD COLUMN dueDay INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE categories ADD COLUMN budgetExcluded INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `commitments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`name` TEXT NOT NULL, `month` TEXT NOT NULL, `amount` REAL NOT NULL, " +
+                "`dueDay` INTEGER NOT NULL DEFAULT 0, `createdAt` INTEGER NOT NULL)"
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_commitments_name_month` ON `commitments` (`name`, `month`)")
+
+        // 1) A monthly cap the user already set is now a Planned cap, unchanged.
+        db.execSQL(
+            "UPDATE categories SET budgetRole='PLANNED' WHERE kind='EXPENSE' AND name IN " +
+                "(SELECT name FROM budgets WHERE amount > 0 AND name != '$OVERALL' AND name NOT LIKE '$DAY_PREFIX%')"
+        )
+
+        // 2) A daily-only cap becomes a monthly Planned cap. The old row is kept untouched.
+        val days = LocalDate.now().lengthOfMonth()
+        val daily = mutableListOf<Pair<String, Double>>()
+        db.query(
+            "SELECT name, amount FROM budgets WHERE amount > 0 AND name LIKE '$DAY_PREFIX%' AND name != '$DAY_OVERALL'"
+        ).use { c ->
+            while (c.moveToNext()) daily += c.getString(0).removePrefix(DAY_PREFIX) to c.getDouble(1)
+        }
+        daily.forEach { (name, perDay) ->
+            val hasMonthly = db.query("SELECT 1 FROM budgets WHERE name = ?", arrayOf<Any>(name))
+                .use { it.moveToFirst() }
+            if (!hasMonthly) {
+                db.execSQL("INSERT OR REPLACE INTO budgets(name, amount) VALUES(?, ?)", arrayOf<Any>(name, perDay * days))
+            }
+            db.execSQL("UPDATE categories SET budgetRole='PLANNED' WHERE kind='EXPENSE' AND name = ?", arrayOf<Any>(name))
+        }
+
+        // 3) Seed B once: the old overall value, else caps + last month's Open spending.
+        val overall = db.query("SELECT amount FROM budgets WHERE name = '$OVERALL'")
+            .use { if (it.moveToFirst()) it.getDouble(0) else null }
+        if (overall == null || overall <= 0.0) {
+            val plannedSum = db.query(
+                "SELECT COALESCE(SUM(b.amount), 0) FROM budgets b " +
+                    "JOIN categories c ON c.name = b.name AND c.kind = 'EXPENSE' " +
+                    "WHERE c.budgetRole = 'PLANNED' AND b.name NOT LIKE '$DAY_PREFIX%' AND b.name != '$OVERALL'"
+            ).use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+            val today = LocalDate.now()
+            val thisMonth = today.withDayOfMonth(1)
+            val zone = ZoneId.systemDefault()
+            val from = thisMonth.minusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val to = thisMonth.atStartOfDay(zone).toInstant().toEpochMilli()
+            val openSpend = db.query(
+                "SELECT COALESCE(SUM(t.amount), 0) FROM transactions t " +
+                    "JOIN categories c ON c.name = t.category AND c.kind = 'EXPENSE' " +
+                    "WHERE t.type = 'EXPENSE' AND t.excludeFromBudget = 0 AND c.budgetRole = 'OPEN' " +
+                    "AND t.date >= ? AND t.date < ?",
+                arrayOf<Any>(from, to)
+            ).use { if (it.moveToFirst()) it.getDouble(0) else 0.0 }
+            val seeded = seedMonthlyBudget(null, plannedSum, openSpend)
+            if (seeded > 0.0) {
+                db.execSQL("INSERT OR REPLACE INTO budgets(name, amount) VALUES('$OVERALL', ?)", arrayOf<Any>(seeded))
+            }
+        }
+    }
+}
+
 @Database(
     entities = [Account::class, Txn::class, Budget::class, Pending::class, Recurring::class,
         Category::class, DayMark::class, Person::class, DeletedTxn::class, ChangeHistory::class,
         OccasionGroup::class, GroupMember::class, GroupDebt::class,
         Trip::class, TripMember::class, TripDebt::class,
-        CardCycleSetting::class, StatementMeta::class],
-    version = 11, exportSchema = false
+        CardCycleSetting::class, StatementMeta::class, Commitment::class],
+    version = 12, exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): LedgerDao
@@ -205,7 +284,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun get(c: Context): AppDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(c.applicationContext, AppDatabase::class.java, "ledger.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         db.execSQL("INSERT INTO accounts(name,type,openingBalance,color,archived,isDefault) VALUES('Cash','CASH',0.0,2,0,1)")

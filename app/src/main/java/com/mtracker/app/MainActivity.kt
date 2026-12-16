@@ -166,7 +166,7 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
-        private val ALLOWED_OPEN_PAGES = setOf("home", "updates", "security", "data", "reminders", "unlogged")
+        private val ALLOWED_OPEN_PAGES = setOf("home", "updates", "security", "data", "reminders", "unlogged", "budgets")
         private val ALLOWED_INTERNAL_TYPES = setOf("EXPENSE", "INCOME", "TRANSFER")
         private val ALLOWED_SHORTCUT_TYPES = setOf("EXPENSE", "INCOME")
     }
@@ -281,6 +281,9 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                 tab = 0
                 showSettings = false
                 pendingFocus++
+            } else if (it == "budgets") {
+                tab = 2
+                showSettings = false
             } else {
                 settingsStart = it
                 showSettings = true

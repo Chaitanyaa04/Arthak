@@ -15,12 +15,40 @@ class CheckinWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p)
         val app = applicationContext
         val db = AppDatabase.get(app)
         val d = db.dao()
-        Repository(db).materializeDue()
+        val repo = Repository(db)
+        repo.materializeDue()
+        repo.ensureMonthlyCommitments()
         val t = today()
         val pending = d.pendingCount()
         val logged = d.countOn(t) > 0 || d.markOn(t) > 0
         if (pending > 0 || !logged) CheckinNotifier.show(app, pending)
+        if (AppPrefs.get(app).remindersEnabled.value) notifyCommitments(app, d, java.time.LocalDate.now())
         return Result.success()
+    }
+
+    /** Two days before a committed head is due, unless that head is already settled. */
+    private suspend fun notifyCommitments(
+        app: Context, d: LedgerDao, t: java.time.LocalDate
+    ) {
+        val month = monthKey(t)
+        val start = t.withDayOfMonth(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val end = t.withDayOfMonth(1).plusMonths(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val paid = d.allTxns()
+            .filter {
+                it.type == "EXPENSE" && it.date in start until end &&
+                    !it.excludeFromBudget && !it.commitmentOptOut
+            }
+            .groupBy { it.category }
+            .mapValues { row -> row.value.sumOf { if (it.isRefund) -it.myAmount else it.myAmount } }
+        val committedHeads = d.allCategories()
+            .filter { it.kind == "EXPENSE" && it.budgetRole == BudgetRole.COMMITTED && !it.budgetExcluded }
+            .map { it.name }.toSet()
+        d.allCommitments().filter {
+            it.month == month && it.name in committedHeads && dueSoon(it.dueDay, t)
+        }.forEach { c ->
+            val settled = (paid[c.name] ?: 0.0) >= c.amount - 0.004
+            if (!settled) ReminderNotifier.commitmentDue(app, c.name, c.dueDay, t)
+        }
     }
 }
 

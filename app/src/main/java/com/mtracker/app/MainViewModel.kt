@@ -52,6 +52,9 @@ data class Draft(
     val toAccountId: Long = 0,
     val tag: String = "",
     val exclude: Boolean = false,
+    val isRefund: Boolean = false,
+    val commitmentOptOut: Boolean = false,
+    val commitmentId: Long = 0,
     val pendingId: Long = 0,
     /** Package that produced a payment prompt, used only to order its linked accounts. */
     val fromPkg: String = "",
@@ -116,6 +119,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Shared display order for the pager and every account picker. */
     val orderedAccounts = combine(accounts, prefs.accountOrder) { all, order -> all.inDisplayOrder(order) }.eager(emptyList())
     val budgets = repo.budgets.eager(emptyList())
+    val commitments = repo.commitments.eager(emptyList())
     val pending = repo.pending.eager(emptyList())
     val recurring = repo.recurring.eager(emptyList())
     val categories = repo.categories.eager(emptyList())
@@ -218,7 +222,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun materialize() { viewModelScope.launch { repo.materializeDue() } }
+    fun materialize() { viewModelScope.launch { repo.materializeDue(); repo.ensureMonthlyCommitments() } }
 
     /** Called on resume so a date change can close a cycle without restarting the app. */
     fun refreshDay() { dayTick.value = today() }
@@ -317,6 +321,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             id = t.id, type = t.type, amount = rows.sumOf { it.amount }.let { if (it > 0) fmtAmt(it) else fmtAmt(t.amount) },
             merchant = t.merchant, note = t.note, date = t.date,
             category = t.category, accountId = t.accountId, toAccountId = t.toAccountId ?: 0, tag = t.tag, exclude = t.excludeFromBudget,
+            isRefund = t.isRefund, commitmentOptOut = t.commitmentOptOut, commitmentId = t.commitmentId,
             routeFrom = t.routeFrom, routeTo = t.routeTo, items = t.items, personId = t.personId, owed = t.owed,
             // A new internal group id keeps edited rows distinct from their old Recycle Bin copies.
             splitGroupId = freshSplitGroupId(),
@@ -477,6 +482,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         syncCardDue()
     }
     fun setBudget(name: String, amount: Double) = viewModelScope.launch { repo.setBudget(name, amount) }
+
+    fun setOverallBudget(amount: Double, done: () -> Unit = {}, fail: (String) -> Unit = {}) = viewModelScope.launch {
+        runCatching { repo.setOverallBudget(amount) }
+            .onSuccess { prefs.markBudgetReviewed(); done() }
+            .onFailure { fail(it.message ?: "Could not save the budget.") }
+    }
+
+    fun setHeadBudget(
+        name: String, role: String, amount: Double, dueDay: Int, excluded: Boolean,
+        done: () -> Unit = {}, fail: (String) -> Unit = {}
+    ) = viewModelScope.launch {
+        runCatching { repo.setHeadBudget(name, role, amount, dueDay, excluded) }
+            .onSuccess { done() }
+            .onFailure { fail(it.message ?: "Could not save this head.") }
+    }
+
+    fun setHeadExcluded(name: String, excluded: Boolean, fail: (String) -> Unit = {}) = viewModelScope.launch {
+        runCatching { repo.setHeadExcluded(name, excluded) }
+            .onFailure { fail(it.message ?: "Could not change this head.") }
+    }
+
+    fun ensureMonthlyCommitments() = viewModelScope.launch { repo.ensureMonthlyCommitments() }
+
+    fun unlinkCommitment(id: Long) = viewModelScope.launch { repo.unlinkCommitment(id) }
+
+    fun relinkCommitment(id: Long) = viewModelScope.launch { repo.relinkCommitment(id) }
     fun addCategory(name: String, kind: String) = viewModelScope.launch { if (name.isNotBlank()) repo.addCategory(name, kind) }
     fun addHead(
         name: String, kind: String, icon: String,

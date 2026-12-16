@@ -76,10 +76,11 @@ fun LedgerScreen(
     val pending by vm.pending.collectAsState()
     val streak by vm.streak.collectAsState()
     val budgets by vm.budgets.collectAsState()
+    val categories by vm.categories.collectAsState()
+    val commitments by vm.commitments.collectAsState()
     val people by vm.peopleNames.collectAsState()
     val trips by vm.trips.collectAsState()
     val showDaily by vm.prefs.showDailyCard.collectAsState()
-    val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
     val paren by vm.prefs.parenNegatives.collectAsState()
     val names = remember(accs) { accs.associate { it.id to it.name } }
     val tripNames = remember(trips) { trips.associate { it.id to it.name } }
@@ -124,25 +125,13 @@ fun LedgerScreen(
     val netByDate = remember(groups) { groups.associate { (date, list) -> date to netOf(list) } }
     val monthName = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH).format(sel)
 
-    // Safe-to-spend uses the same cap maths as Budgets, head by head.
+    // Home reads the same summary as Budgets, so the two can never disagree.
     val adjusted by vm.prefs.adjustedDaily.collectAsState()
-    val monthlyCaps = budgets.filter { !it.name.startsWith(DAY_PREFIX) && it.name != OVERALL }
-        .associate { it.name to it.amount }
-    val dailyCaps = budgets.filter { it.name.startsWith(DAY_PREFIX) && it.name.removePrefix(DAY_PREFIX) != OVERALL }
-        .associate { it.name.removePrefix(DAY_PREFIX) to it.amount }
     val now = LocalDate.now()
-    val daysInMonth = now.lengthOfMonth()
-    val counted = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget && it.date >= monthStart() }
-    val todayByHead = counted.filter { it.date == todayStart }
-        .groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
-    val monthByHead = counted.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
-    val beforeByHead = counted.filter { it.date < todayStart }
-        .groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
-    val limit = todayLimit(
-        monthlyCaps = monthlyCaps, monthlyOnly = monthlyOnly, dailyCaps = dailyCaps,
-        beforeByHead = beforeByHead, todayByHead = todayByHead, monthByHead = monthByHead,
-        daysInMonth = daysInMonth, dayOfMonth = now.dayOfMonth, adjusted = adjusted
-    )
+    val headRows = remember(categories, budgets) { budgetHeads(categories, budgets) }
+    val summary = remember(budgets, headRows, commitments, txns, now) {
+        budgetSummary(budgets.firstOrNull { it.name == OVERALL }?.amount ?: 0.0, headRows, commitments, txns, now)
+    }
 
     LazyColumn(modifier.fillMaxSize()) {
         item {
@@ -194,15 +183,14 @@ fun LedgerScreen(
                 val heroOut = heroList.filter { it.type == "EXPENSE" }.sumOf { it.myAmount }
                 val heroInc = heroList.filter { it.type == "INCOME" }.sumOf { it.amount }
                 if (period == "TODAY" && !searching) {
-                    TodayHeroCard(
-                        limit = limit,
+                    HomeBudgetCard(
+                        summary = summary,
                         net = heroInc - heroOut,
                         moneyIn = heroInc,
                         moneyOut = heroOut,
                         parens = paren,
                         adjusted = adjusted,
-                        showSafe = showDaily && limit.hasCap,
-                        showCapLink = showDaily && !limit.hasCap,
+                        showBudget = showDaily,
                         onModeChange = { vm.prefs.setAdjustedDaily(it) },
                         onOpenBudgets = onOpenBudgets
                     )

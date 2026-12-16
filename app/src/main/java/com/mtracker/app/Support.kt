@@ -199,8 +199,12 @@ class AppPrefs private constructor(c: Context) {
      * budgets or balances, so a one-off abnormal month can be analysed without editing data.
      */
     val insightsHidden = MutableStateFlow(loadHiddenInsights())
-    /** Heads with a monthly cap but no daily limit, for things that happen only a few times a month. */
-    val monthlyOnlyHeads = MutableStateFlow(loadEncodedSet("monthlyonly"))
+    /** False until the seeded budget has been seen once, so the quiet review line shows only then. */
+    val budgetReviewed = MutableStateFlow(sp.getBoolean("budgetrev", false))
+    /** "2026-12|Food|80" thresholds already shown, so an inline nudge never repeats. */
+    val budgetNudges = MutableStateFlow(loadEncodedSet("budgetnudge"))
+    /** Month whose Open-head warning was dismissed. */
+    val openWarningMonth = MutableStateFlow(sp.getString("openwarn", "") ?: "")
     val parenNegatives = MutableStateFlow(sp.getBoolean("negparen", false))   // (₹…) instead of −₹…
     /** package -> apps we watch for a payment visit. Account ids are never stored here. */
     val watchApps = MutableStateFlow(loadWatchApps())
@@ -485,10 +489,18 @@ class AppPrefs private constructor(c: Context) {
         insightsHidden.value = next
         sp.edit().putString("insighthidden", next.joinToString(";")).apply()
     }
-    fun setMonthlyOnlyHead(name: String, monthlyOnly: Boolean) {
-        val next = monthlyOnlyHeads.value.toMutableSet().apply { if (monthlyOnly) add(name) else remove(name) }
-        monthlyOnlyHeads.value = next
-        sp.edit().putString("monthlyonly", next.joinToString(";") { Uri.encode(it) }).apply()
+    fun markBudgetReviewed() {
+        budgetReviewed.value = true
+        sp.edit().putBoolean("budgetrev", true).apply()
+    }
+    fun markBudgetNudge(key: String) {
+        val next = budgetNudges.value + key
+        budgetNudges.value = next
+        sp.edit().putString("budgetnudge", next.joinToString(";") { Uri.encode(it) }).apply()
+    }
+    fun dismissOpenWarning(month: String) {
+        openWarningMonth.value = month
+        sp.edit().putString("openwarn", month).apply()
     }
     fun setParenNegatives(v: Boolean) { parenNegatives.value = v; sp.edit().putBoolean("negparen", v).apply() }
     fun setMode(v: String) {
