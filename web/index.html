@@ -61,16 +61,10 @@
     color: var(--muted);
   }
   .mark {
-    display: grid;
-    place-items: center;
+    display: block;
+    flex: 0 0 auto;
     width: 40px;
     height: 40px;
-    border-radius: 13px;
-    border: 1px solid var(--border);
-    background: var(--raised);
-    color: var(--text);
-    font-size: 20px;
-    letter-spacing: 0;
   }
   h1 {
     margin: 30px 0 14px;
@@ -185,7 +179,28 @@
 </head>
 <body>
 <main>
-  <div class="brand"><span class="mark" aria-hidden="true">₹</span>Arthak</div>
+  <div class="brand">
+    <svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true" focusable="false">
+      <title>Arthak — A / rupee mark</title>
+      <desc>A single rising stroke forms an A; its right leg settles into a rupee stem, and the rupee's double bars become the crossbar. Measured growth, balance and clarity.</desc>
+      <!-- OLED tile -->
+      <rect width="512" height="512" rx="104" fill="#000000"/>
+      <rect x="16" y="16" width="480" height="480" rx="90" fill="none" stroke="#202321" stroke-width="2"/>
+      <!-- Stepped-grey depth: same geometry, shifted down, never a gradient -->
+      <path d="M108 396 C176 280 232 160 292 112 C328 84 356 106 356 158 L356 396"
+            fill="none" stroke="#343936" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"
+            transform="translate(0 10)"/>
+      <!-- One continuous stroke: A's rising leg -> measured turn -> disciplined rupee stem -->
+      <path d="M108 396 C176 280 232 160 292 112 C328 84 356 106 356 158 L356 396"
+            fill="none" stroke="#EDEFEC" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+      <!-- Rupee's double bars; the lower one is also the A crossbar -->
+      <path d="M214 206 H394" fill="none" stroke="#9AA09C" stroke-width="18" stroke-linecap="round"/>
+      <path d="M188 262 H394" fill="none" stroke="#C7CDC8" stroke-width="20" stroke-linecap="round"/>
+      <!-- Single point of evidence at the turn -->
+      <circle cx="292" cy="112" r="11" fill="#EDEFEC"/>
+    </svg>
+    Arthak
+  </div>
 
   <h1>Your money, quietly in order.</h1>
   <p class="intro">
