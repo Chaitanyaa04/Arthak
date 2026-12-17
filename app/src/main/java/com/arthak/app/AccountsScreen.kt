@@ -107,8 +107,8 @@ fun Sparkline(v: List<Double>, modifier: Modifier, color: Color) {
     }
 }
 
-/** Every account card and the add tile share one compact height, so a credit card never jumps taller. */
-private val ACCOUNT_CARD_HEIGHT = 212.dp
+/** Every account card and the add tile share one height, so a credit card never jumps taller. */
+private val ACCOUNT_CARD_HEIGHT = 236.dp
 
 @Composable
 fun AccountCard(
@@ -133,21 +133,21 @@ fun AccountCard(
                 if (dark) Modifier
                 else Modifier.border(1.dp, lerp(base, Color.Black, 0.16f).copy(alpha = 0.26f), shape)
             )
-            .padding(16.dp)
+            .padding(20.dp)
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(a.name, color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
+                Text(a.name, color = fg, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Cap(typeName(a.type), color = fgMuted)
                     if (onEdit != null) Box(
-                        Modifier.size(40.dp).clip(CircleShape).tactile(onEdit),
+                        Modifier.size(44.dp).clip(CircleShape).tactile(onEdit),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Rounded.Edit, "Edit account or balance", tint = fg.copy(alpha = 0.8f),
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -164,19 +164,19 @@ fun AccountCard(
                         Cap(if (owedCard) "You owe" else "Balance", color = fgMuted)
                         Spacer(Modifier.height(4.dp))
                         val txt = when { hide -> "••••••"; owedCard -> inrS(balance); else -> balanceText(balance, parens) }
-                        Num(txt, size = 27.sp, color = if (owedCard) L.red else fg, weight = FontWeight.Light)
+                        Num(txt, size = 30.sp, color = if (owedCard) L.red else fg, weight = FontWeight.Light)
                     }
                     if (a.type == "CARD") {
                         // A card without a saved cycle still gets a quiet way in instead of a
                         // sparkline that hides the fact that statements exist.
                         Box(
-                            Modifier.height(48.dp).clip(RoundedCornerShape(13.dp))
+                            Modifier.height(46.dp).clip(RoundedCornerShape(13.dp))
                                 .border(1.dp, if (dark) Color.White.copy(alpha = 0.24f) else L.border, RoundedCornerShape(13.dp))
                                 .tactile { onEdit?.invoke() }
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Set billing cycle", color = fg, fontSize = 12.sp, maxLines = 1)
+                            Text("Set billing cycle", color = fg, fontSize = 12.5.sp, maxLines = 1)
                         }
                     } else {
                         Sparkline(
@@ -192,8 +192,8 @@ fun AccountCard(
 
 /**
  * Credit-card slots: current balance as the head with total outstanding tucked beside it, one
- * settlement line when closed statements are unpaid and one action row. The settlement slot
- * stays reserved when hidden so a card never jumps.
+ * settlement line when closed statements are unpaid and one action row. The outer card height
+ * is shared with every other account, so the body uses the same scale and padding.
  */
 @Composable
 private fun CardBillBody(
@@ -216,11 +216,7 @@ private fun CardBillBody(
     Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "CURRENT BALANCE",
-                    color = muted, fontSize = 9.sp, letterSpacing = 1.15.sp,
-                    fontWeight = FontWeight.Medium, maxLines = 1
-                )
+                Cap("Current balance", color = muted)
                 Spacer(Modifier.weight(1f))
                 Text(
                     when {
@@ -228,26 +224,26 @@ private fun CardBillBody(
                         credit -> "CREDIT ${inrS(bill.credit)}"
                         else -> "TOTAL ${inrS(bill.outstanding)}"
                     },
-                    color = muted, fontSize = 8.5.sp, letterSpacing = 0.5.sp,
+                    color = muted, fontSize = 10.5.sp, letterSpacing = 0.6.sp,
                     fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.height(1.dp))
+            Spacer(Modifier.height(2.dp))
             Num(
                 when {
                     hide -> "••••••"
                     currentCredit -> "Credit ${inrS(-bill.currentBalance)}"
                     else -> inrS(bill.currentBalance)
                 },
-                size = 29.sp,
+                size = 30.sp,
                 color = when { hide -> fg; currentCredit -> L.green; else -> fg },
                 weight = FontWeight.Light
             )
         }
-        Box(Modifier.fillMaxWidth().height(40.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showSettlement) {
                 Row(
-                    Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                    Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(10.dp)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // A due-soon warning opens the Transfer sheet; otherwise the line opens
@@ -261,7 +257,7 @@ private fun CardBillBody(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "Settlement · ${if (hide) "••••" else inrS(settlement)}",
-                                color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
+                                color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             val line = if (due != null && due.dueDate != null) buildString {
@@ -273,48 +269,48 @@ private fun CardBillBody(
                                 "${it.label} · ${statementStatus(it)}"
                             } ?: "Opening balance"
                             Text(
-                                line, color = dueColor, fontSize = 10.sp,
+                                line, color = dueColor, fontSize = 10.5.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (!dueSoon && onStatement != null) {
                             Icon(Icons.Rounded.ChevronRight, "Open statements", tint = muted,
-                                modifier = Modifier.size(15.dp))
+                                modifier = Modifier.size(16.dp))
                         }
                     }
                     if (dueSoon && onPay != null) {
                         Box(
-                            Modifier.widthIn(min = 48.dp).fillMaxHeight()
+                            Modifier.widthIn(min = 52.dp).fillMaxHeight()
                                 .clip(RoundedCornerShape(10.dp))
                                 .border(1.dp, dueColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
                                 .tactile(onPay),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Pay", color = dueColor, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            Text("Pay", color = dueColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                         }
                     }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (owed && onPay != null) {
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
-                        .background(fg).tactile(onPay),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Pay bill", color = if (L.dark) base else L.surface, fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium, maxLines = 1)
+            Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (owed && onPay != null) {
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
+                            .background(fg).tactile(onPay),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Pay bill", color = if (L.dark) base else L.surface, fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
                 }
-            }
-            if (onStatement != null) {
-                Box(
-                    Modifier.weight(if (owed && onPay != null) 0.8f else 1f).fillMaxHeight()
-                        .clip(RoundedCornerShape(12.dp)).border(1.dp, fg.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
-                        .tactile(onStatement),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(if (credit) "Credit details" else "Statements", color = fg, fontSize = 12.5.sp, maxLines = 1)
+                if (onStatement != null) {
+                    Box(
+                        Modifier.weight(if (owed && onPay != null) 0.8f else 1f).fillMaxHeight()
+                            .clip(RoundedCornerShape(12.dp)).border(1.dp, fg.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                            .tactile(onStatement),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (credit) "Credit details" else "Statements", color = fg, fontSize = 13.sp, maxLines = 1)
+                    }
                 }
             }
         }
