@@ -76,18 +76,14 @@ data class MonthlyBudget(
     val openPool: Double,
     val unpaidCommitted: Double,
     val remaining: Double,
-    val yoursToSpend: Double,
     val daysInMonth: Int,
     val daysLeft: Int,
     val dayOfMonth: Int,
-    val adjustedSafe: Double,
-    val evenSafe: Double,
     val committedRows: List<HeadMonth>,
     val plannedRows: List<HeadMonth>,
     val openRows: List<HeadMonth>
 ) {
     val hasBudget: Boolean get() = budget > 0.0
-    val setAside: Double get() = unpaidCommitted
     val openSpent: Double get() = openRows.sumOf { it.spent }
 }
 
@@ -145,7 +141,6 @@ fun monthlyBudget(
     val unpaidCommitted = committedRows.sumOf { it.unpaid }
     val totalSpent = spentByHead.values.sum()
     val remaining = budget - totalSpent
-    val yoursToSpend = remaining - unpaidCommitted
 
     val daysInMonth = YearMonth.from(today).lengthOfMonth()
     val dayOfMonth = today.dayOfMonth.coerceIn(1, daysInMonth)
@@ -161,12 +156,9 @@ fun monthlyBudget(
         openPool = openPool,
         unpaidCommitted = unpaidCommitted,
         remaining = remaining,
-        yoursToSpend = yoursToSpend,
         daysInMonth = daysInMonth,
         daysLeft = daysLeft,
         dayOfMonth = dayOfMonth,
-        adjustedSafe = if (daysLeft > 0) yoursToSpend / daysLeft else 0.0,
-        evenSafe = if (daysInMonth > 0) (budget - committedTotal) / daysInMonth else 0.0,
         committedRows = committedRows,
         plannedRows = plannedRows,
         openRows = openRows
@@ -220,30 +212,59 @@ fun budgetHeads(categories: List<Category>, budgets: List<Budget>): List<MonthHe
     }
 }
 
+/**
+ * The one rule for rows that make up a budget head's Spent: an expense inside [from, to)
+ * whose head is not excluded. Income, transfers, people rows and excluded-from-budget rows
+ * never count. Refunds are expenses too and subtract in [signedSpend].
+ */
+fun countsTowardBudget(t: Txn, from: Long, to: Long, excludedHeads: Set<String>): Boolean =
+    t.type == "EXPENSE" && !t.excludeFromBudget && t.date in from until to && t.category !in excludedHeads
+
+private fun signedSpend(t: Txn): Double = if (t.isRefund) -t.myAmount else t.myAmount
+
 /** Net spend per head for [from, to): expenses minus refunds. Excluded heads never count. */
 fun budgetSpentByHead(
     txns: List<Txn>, from: Long, to: Long, heads: List<MonthHead>
 ): Map<String, Double> {
     val excluded = heads.asSequence().filter { it.excluded }.map { it.name }.toSet()
     return txns.asSequence()
-        .filter { it.type == "EXPENSE" && !it.excludeFromBudget && it.date in from until to && it.category !in excluded }
+        .filter { countsTowardBudget(it, from, to, excluded) }
         .groupBy { it.category }
-        .mapValues { row -> row.value.sumOf { if (it.isRefund) -it.myAmount else it.myAmount } }
+        .mapValues { row -> row.value.sumOf { signedSpend(it) } }
 }
 
 /** Only entries that still settle their commitment; "Not this commitment" rows are left out. */
 fun budgetSettledByHead(
     txns: List<Txn>, from: Long, to: Long, heads: List<MonthHead>
 ): Map<String, Double> {
+    val excluded = heads.asSequence().filter { it.excluded }.map { it.name }.toSet()
     val committed = heads.asSequence().filter { it.role == BudgetRole.COMMITTED && !it.excluded }
         .map { it.name }.toSet()
     return txns.asSequence()
         .filter {
-            it.type == "EXPENSE" && !it.excludeFromBudget && !it.commitmentOptOut &&
-                it.date in from until to && it.category in committed
+            countsTowardBudget(it, from, to, excluded) &&
+                it.category in committed && !it.commitmentOptOut
         }
         .groupBy { it.category }
-        .mapValues { row -> row.value.sumOf { if (it.isRefund) -it.myAmount else it.myAmount } }
+        .mapValues { row -> row.value.sumOf { signedSpend(it) } }
+}
+
+/**
+ * Entries that make up one head's Spent for [from, to). Pass [head] as "" (or null) for the
+ * Open group, which includes only expense rows from Open, non-excluded heads.
+ */
+fun budgetHeadEntries(
+    txns: List<Txn>, head: String?, from: Long, to: Long, heads: List<MonthHead>
+): List<Txn> {
+    val excluded = heads.asSequence().filter { it.excluded }.map { it.name }.toSet()
+    val isOpenGroup = head.isNullOrEmpty()
+    val openNames = heads.asSequence()
+        .filter { it.role == BudgetRole.OPEN && !it.excluded }
+        .map { it.name }.toSet()
+    return txns.filter { t ->
+        countsTowardBudget(t, from, to, excluded) &&
+            if (isOpenGroup) t.category in openNames else t.category == head
+    }
 }
 
 fun budgetCommitments(commitments: List<Commitment>, month: String): Map<String, MonthCommitment> =
@@ -270,6 +291,32 @@ fun budgetSummary(
         spentByHead = budgetSpentByHead(txns, from, to, heads),
         settledByHead = budgetSettledByHead(txns, from, to, heads),
         today = now
+    )
+}
+
+/**
+ * Today's Safe today number, built from the same heads and monthly-only choice as Budgets so
+ * Home and the Day tab can never disagree.
+ */
+fun safeTodaySummary(
+    budget: Double,
+    heads: List<MonthHead>,
+    monthlyOnly: Set<String>,
+    txns: List<Txn>,
+    now: LocalDate = LocalDate.now(),
+    zone: ZoneId = ZoneId.systemDefault()
+): SafeToday {
+    val monthStart = now.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val todayStart = now.atStartOfDay(zone).toInstant().toEpochMilli()
+    val tomorrowStart = now.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return safeToday(
+        budget = budget,
+        heads = heads,
+        monthlyOnly = monthlyOnly,
+        spentBeforeTodayByHead = safeTodaySpendByHead(txns, monthStart, todayStart, heads, monthlyOnly),
+        spentTodayByHead = safeTodaySpendByHead(txns, todayStart, tomorrowStart, heads, monthlyOnly),
+        daysInMonth = now.lengthOfMonth(),
+        dayOfMonth = now.dayOfMonth
     )
 }
 

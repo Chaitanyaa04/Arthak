@@ -199,6 +199,8 @@ class AppPrefs private constructor(c: Context) {
      * budgets or balances, so a one-off abnormal month can be analysed without editing data.
      */
     val insightsHidden = MutableStateFlow(loadHiddenInsights())
+    /** Heads with a monthly cap but no daily limit, for things that happen only a few times a month. */
+    val monthlyOnlyHeads = MutableStateFlow(loadEncodedSet("monthlyonly"))
     /** False until the seeded budget has been seen once, so the quiet review line shows only then. */
     val budgetReviewed = MutableStateFlow(sp.getBoolean("budgetrev", false))
     /** "2026-12|Food|80" thresholds already shown, so an inline nudge never repeats. */
@@ -431,6 +433,16 @@ class AppPrefs private constructor(c: Context) {
     }
     fun setDefaultHeadsSeededV6(v: Boolean) { defaultHeadsSeededV6.value = v; sp.edit().putBoolean("headsseedv6", v).apply() }
     fun setShowDailyCard(v: Boolean) { showDailyCard.value = v; sp.edit().putBoolean("dailycard", v).apply() }
+    fun setMonthlyOnlyHead(name: String, monthlyOnly: Boolean) {
+        val next = monthlyOnlyHeads.value.toMutableSet().apply { if (monthlyOnly) add(name) else remove(name) }
+        monthlyOnlyHeads.value = next
+        sp.edit().putString("monthlyonly", next.joinToString(";") { Uri.encode(it) }).apply()
+    }
+    fun setMonthlyOnlyHeads(names: Set<String>) {
+        val next = names.filter { it.isNotBlank() }.toSet()
+        monthlyOnlyHeads.value = next
+        sp.edit().putString("monthlyonly", next.joinToString(";") { Uri.encode(it) }).apply()
+    }
     fun setAdjustedDaily(v: Boolean) { adjustedDaily.value = v; sp.edit().putBoolean("adjustdaily", v).apply() }
     fun setBudgetView(v: String) {
         val value = if (v == "MONTH") "MONTH" else "DAY"

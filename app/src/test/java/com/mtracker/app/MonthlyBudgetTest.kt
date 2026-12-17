@@ -31,7 +31,7 @@ class MonthlyBudgetTest {
         val row = summary.committedRows.single()
         assertEquals(CommitmentStatus.PARTLY_SETTLED, row.status)
         assertEquals(400.0, row.paid, 0.001)
-        assertEquals(600.0, summary.setAside, 0.001)
+        assertEquals(600.0, summary.unpaidCommitted, 0.001)
         // The opted-out expense still counts as money spent this month.
         assertEquals(700.0, summary.totalSpent, 0.001)
     }
@@ -84,7 +84,7 @@ class MonthlyBudgetTest {
         val row = budget.committedRows.single()
         assertEquals(CommitmentStatus.PARTLY_SETTLED, row.status)
         assertEquals(500.0, row.unpaid, 0.001)
-        assertEquals(500.0, budget.setAside, 0.001)
+        assertEquals(500.0, budget.unpaidCommitted, 0.001)
     }
 
     @Test
@@ -119,7 +119,6 @@ class MonthlyBudgetTest {
             today = LocalDate.of(2026, 12, 16)
         )
         assertFalse(budget.hasBudget)
-        assertEquals(0.0, budget.evenSafe, 0.001)
     }
 
     @Test
@@ -155,7 +154,7 @@ class MonthlyBudgetTest {
     }
 
     @Test
-    fun `safe today is yours to spend over the days left`() {
+    fun `monthly summary keeps remaining and days left`() {
         val heads = listOf(head("Rent", BudgetRole.COMMITTED, 3_200.0), head("Food", BudgetRole.OPEN))
         val budget = monthlyBudget(
             month = "2026-12", budget = 10_000.0, heads = heads,
@@ -163,11 +162,106 @@ class MonthlyBudgetTest {
             spentByHead = mapOf("Food" to 1_800.0),
             today = LocalDate.of(2026, 12, 16)
         )
-        // Budget 10000, spent 1800, commitment unpaid 3200, so yours = 5000.
-        assertEquals(5_000.0, budget.yoursToSpend, 0.001)
+        assertEquals(8_200.0, budget.remaining, 0.001)
         assertEquals(16, budget.daysLeft)
-        assertEquals(312.5, budget.adjustedSafe, 0.001)
-        assertEquals(6_800.0 / 31.0, budget.evenSafe, 0.001)
-        assertEquals(3_200.0, budget.setAside, 0.001)
+        assertEquals(3_200.0, budget.unpaidCommitted, 0.001)
+    }
+
+    private fun date(day: Int): Long {
+        val zone = java.time.ZoneId.systemDefault()
+        return LocalDate.of(2026, 12, day).atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+
+    private val decFrom = date(1)
+    private val janFrom = LocalDate.of(2027, 1, 1).atStartOfDay(java.time.ZoneId.systemDefault())
+        .toInstant().toEpochMilli()
+
+    @Test
+    fun `income row in a shared head name never appears in expense entries`() {
+        // An income head and an expense head can both be called Other.
+        val cats = listOf(
+            Category("Other", "INCOME"), Category("Other", "EXPENSE")
+        )
+        val heads = budgetHeads(cats, emptyList())
+        val txns = listOf(
+            Txn(type = "EXPENSE", amount = 500.0, date = date(5), category = "Other", accountId = 1L),
+            Txn(type = "INCOME", amount = 2_000.0, date = date(6), category = "Other", accountId = 1L)
+        )
+        val byHead = budgetHeadEntries(txns, "Other", decFrom, janFrom, heads)
+        assertEquals(listOf(500.0), byHead.map { it.amount })
+        val open = budgetHeadEntries(txns, "", decFrom, janFrom, heads)
+        assertEquals(listOf(500.0), open.map { it.amount })
+        assertEquals(500.0, budgetSpentByHead(txns, decFrom, janFrom, heads)["Other"] ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun `listed rows sum to spent and include refunds with a negative amount`() {
+        val heads = listOf(head("Food", BudgetRole.PLANNED, 5_000.0))
+        val txns = listOf(
+            Txn(type = "EXPENSE", amount = 500.0, date = date(4), category = "Food", accountId = 1L),
+            Txn(type = "EXPENSE", amount = 120.0, date = date(7), category = "Food", accountId = 1L, isRefund = true),
+            Txn(type = "EXPENSE", amount = 900.0, date = date(8), category = "Travel", accountId = 1L)
+        )
+        val entries = budgetHeadEntries(txns, "Food", decFrom, janFrom, heads)
+        assertEquals(2, entries.size)
+        assertTrue(entries.any { it.isRefund && it.amount == 120.0 })
+        val listedNet = entries.sumOf { if (it.isRefund) -it.myAmount else it.myAmount }
+        val spent = budgetSpentByHead(txns, decFrom, janFrom, heads)["Food"] ?: 0.0
+        assertEquals(380.0, listedNet, 0.001)
+        assertEquals(spent, listedNet, 0.001)
+    }
+
+    @Test
+    fun `excluded-from-budget expense is not listed`() {
+        val heads = listOf(head("Food", BudgetRole.PLANNED, 5_000.0))
+        val txns = listOf(
+            Txn(type = "EXPENSE", amount = 400.0, date = date(4), category = "Food", accountId = 1L),
+            Txn(type = "EXPENSE", amount = 300.0, date = date(5), category = "Food", accountId = 1L, excludeFromBudget = true)
+        )
+        val entries = budgetHeadEntries(txns, "Food", decFrom, janFrom, heads)
+        assertEquals(listOf(400.0), entries.map { it.amount })
+    }
+
+    @Test
+    fun `a next-month or previous-month entry is not listed`() {
+        val heads = listOf(head("Food", BudgetRole.PLANNED, 5_000.0))
+        val prev = LocalDate.of(2026, 11, 30).atStartOfDay(java.time.ZoneId.systemDefault())
+            .toInstant().toEpochMilli()
+        val txns = listOf(
+            Txn(type = "EXPENSE", amount = 200.0, date = prev, category = "Food", accountId = 1L),
+            Txn(type = "EXPENSE", amount = 400.0, date = date(10), category = "Food", accountId = 1L),
+            Txn(type = "EXPENSE", amount = 600.0, date = janFrom + 1_000L, category = "Food", accountId = 1L)
+        )
+        val entries = budgetHeadEntries(txns, "Food", decFrom, janFrom, heads)
+        assertEquals(listOf(400.0), entries.map { it.amount })
+    }
+
+    @Test
+    fun `open group lists only open non-excluded heads and ignores income`() {
+        val heads = listOf(
+            head("Food", BudgetRole.OPEN),
+            head("Rent", BudgetRole.COMMITTED, 5_000.0),
+            head("Insurance", BudgetRole.PLANNED, 2_000.0),
+            head("Hidden", BudgetRole.OPEN, excluded = true)
+        )
+        val txns = listOf(
+            Txn(type = "EXPENSE", amount = 300.0, date = date(3), category = "Food", accountId = 1L),
+            Txn(type = "EXPENSE", amount = 300.0, date = date(3), category = "Rent", accountId = 1L),
+            Txn(type = "EXPENSE", amount = 300.0, date = date(3), category = "Insurance", accountId = 1L),
+            Txn(type = "EXPENSE", amount = 300.0, date = date(3), category = "Hidden", accountId = 1L),
+            Txn(type = "INCOME", amount = 3_000.0, date = date(3), category = "Food", accountId = 1L)
+        )
+        val entries = budgetHeadEntries(txns, "", decFrom, janFrom, heads)
+        assertEquals(listOf("Food"), entries.map { it.category }.distinct())
+        assertEquals(1, entries.size)
+    }
+
+    @Test
+    fun `an excluded head lists nothing under its own name`() {
+        val heads = listOf(head("Hidden", BudgetRole.OPEN, excluded = true))
+        val txns = listOf(
+            Txn(type = "EXPENSE", amount = 300.0, date = date(3), category = "Hidden", accountId = 1L)
+        )
+        assertTrue(budgetHeadEntries(txns, "Hidden", decFrom, janFrom, heads).isEmpty())
     }
 }

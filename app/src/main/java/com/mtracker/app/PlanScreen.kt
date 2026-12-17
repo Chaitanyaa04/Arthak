@@ -183,11 +183,16 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     drillHead?.let { head ->
         val isOpenGroup = head.isEmpty()
         val title = if (isOpenGroup) "Open" else head
-        val openHeads = remember(heads) {
-            heads.filter { it.role == BudgetRole.OPEN && !it.excluded }.map { it.name }.toSet()
+        val zone = java.time.ZoneId.systemDefault()
+        val from = remember(now) {
+            now.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
         }
-        val monthTxns = txns.filter {
-            it.date >= monthStart() && (if (isOpenGroup) it.category in openHeads else it.category == head)
+        val to = remember(now) {
+            now.withDayOfMonth(1).plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        }
+        // Spent, the entry count and the listed rows all come from this one list.
+        val monthTxns = remember(txns, head, from, to, heads) {
+            budgetHeadEntries(txns, if (isOpenGroup) null else head, from, to, heads)
         }
         HeadTransactionsSheet(
             head = title,
@@ -284,12 +289,9 @@ private fun BudgetMonthHero(
                 track = L.border.copy(alpha = 0.45f)
             )
             Spacer(Modifier.height(8.dp))
-            val yoursText = if (summary.yoursToSpend < -0.004) "−${inr(-summary.yoursToSpend)}"
-            else inr(summary.yoursToSpend)
             Text(
-                "${inr(summary.totalSpent)} spent · $yoursText yours to spend",
-                color = if (summary.yoursToSpend < -0.004) L.red else L.muted, fontSize = 12.sp,
-                maxLines = 2
+                "${inr(summary.totalSpent)} spent of ${inr(summary.budget)}",
+                color = L.muted, fontSize = 12.sp, maxLines = 2
             )
             if (!reviewed) {
                 Spacer(Modifier.height(10.dp))
@@ -606,8 +608,8 @@ fun HeadTransactionsSheet(
     names: Map<Long, String>, people: Map<Long, String>, tripNames: Map<Long, String>,
     note: String?, onOpen: (Txn) -> Unit, onEditCap: () -> Unit, onDismiss: () -> Unit
 ) {
-    val net = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget }
-        .sumOf { if (it.isRefund) -it.myAmount else it.myAmount }
+    // The list is already the exact set of rows behind Spent; count and total come from it.
+    val net = txns.sumOf { if (it.isRefund) -it.myAmount else it.myAmount }
     val sorted = txns.sortedByDescending { it.date }
     ModalBottomSheet(
         onDismissRequest = onDismiss,

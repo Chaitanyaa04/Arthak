@@ -66,6 +66,8 @@ private data class ParsedBackup(
     val statementMetas: List<StatementMeta>,
     /** Optional in schema 9: older backups rebuild commitments from heads on first open. */
     val commitments: List<Commitment>,
+    /** Schema 10: chosen heads that count in Safe today. Older backups count all heads. */
+    val monthlyOnly: Set<String>,
     val photos: Map<String, String>
 )
 
@@ -172,7 +174,7 @@ object BackupManager {
                 }
             }
             JSONObject().apply {
-                put("app", "Arthak"); put("schema", 9); put("exportedAt", System.currentTimeMillis())
+                put("app", "Arthak"); put("schema", 10); put("exportedAt", System.currentTimeMillis())
                 put("accounts", JSONArray().also { a -> accs.forEach {
                     a.put(JSONObject().put("id", it.id).put("name", it.name).put("type", it.type)
                         .put("opening", it.openingBalance).put("color", it.color)
@@ -191,7 +193,20 @@ object BackupManager {
                         .put("note", it.note).put("photo", it.photoUri))
                 } })
                 put("photos", photos)
-                put("budgets", JSONArray().also { a -> budgets.forEach { a.put(JSONObject().put("name", HeadsMath.cleanName(it.name)).put("amount", it.amount)) } })
+                put("budgets", JSONArray().also { a ->
+                    budgets.filterNot { it.name.startsWith(DAY_PREFIX) }.forEach {
+                        a.put(JSONObject().put("name", HeadsMath.cleanName(it.name)).put("amount", it.amount))
+                    }
+                })
+                // Schema 10: daily caps are kept out of budgets, alongside the Safe today heads.
+                put("dailyCaps", JSONArray().also { a ->
+                    budgets.filter { it.name.startsWith(DAY_PREFIX) }.forEach {
+                        a.put(JSONObject().put("name", HeadsMath.cleanName(it.name.removePrefix(DAY_PREFIX))).put("amount", it.amount))
+                    }
+                })
+                put("monthlyOnly", JSONArray().also { a ->
+                    AppPrefs.get(c).monthlyOnlyHeads.value.sorted().forEach { a.put(it) }
+                })
                 put("categories", JSONArray().also { a -> cats.forEach {
                     a.put(JSONObject().put("name", HeadsMath.cleanName(it.name)).put("kind", it.kind).put("icon", it.icon)
                         .put("order", it.sortOrder).put("hidden", it.hidden)
@@ -270,7 +285,7 @@ object BackupManager {
         val o = JSONObject(json)
         val schema = o.optInt("schema", 2)
         require(o.optString("app") in listOf("Arthak", "M_Tracker")) { "Not an Arthak backup." }
-        require(schema in 2..9) { "Unsupported backup version." }
+        require(schema in 2..10) { "Unsupported backup version." }
 
         fun JSONObject.toOrNull(k: String): Long? = if (isNull(k)) null else getLong(k)
         fun JSONObject.doubleOrNull(k: String): Double? = if (isNull(k)) null else getDouble(k)
@@ -303,11 +318,14 @@ object BackupManager {
         val cardCycleArr = o.optJSONArray("cardCycles") ?: JSONArray()
         val statementMetaArr = o.optJSONArray("statementMetas") ?: JSONArray()
         val commitmentArr = o.optJSONArray("commitments") ?: JSONArray()
+        val dailyCapsArr = if (schema >= 10) o.optJSONArray("dailyCaps") ?: JSONArray() else JSONArray()
+        val monthlyOnlyArr = if (schema >= 10) o.optJSONArray("monthlyOnly") ?: JSONArray() else JSONArray()
 
         require(accArr.length() in 1..MAX_ACCOUNTS) { "Invalid account count in backup." }
         require(txnArr.length() <= MAX_TXNS) { "Backup exceeds maximum transaction count." }
         require(personArr.length() <= MAX_PERSONS) { "Backup exceeds maximum people count." }
-        require(budgetArr.length() <= MAX_OTHER && catArr.length() <= MAX_OTHER && recArr.length() <= MAX_OTHER &&
+        require(budgetArr.length() <= MAX_OTHER && dailyCapsArr.length() <= MAX_OTHER &&
+            monthlyOnlyArr.length() <= MAX_OTHER && catArr.length() <= MAX_OTHER && recArr.length() <= MAX_OTHER &&
             pendingArr.length() <= MAX_OTHER && markArr.length() <= MAX_PERSONS) { "Backup exceeds allowed metadata limits." }
         require(deletedArr.length() <= MAX_TXNS && historyArr.length() <= MAX_HISTORY) { "Backup exceeds local history limits." }
         require(groupArr.length() <= MAX_OTHER && groupMemberArr.length() <= MAX_TXNS && groupDebtArr.length() <= MAX_TXNS) { "Backup exceeds group limits." }
@@ -397,11 +415,12 @@ object BackupManager {
             )
         }
 
+        // Daily caps never travel in budgets; older backups may still carry D| rows there.
         val budgets0 = (0 until budgetArr.length()).map { budgetArr.getJSONObject(it) }.map {
             val amt = requireFinite(it.getDouble("amount"), "budget")
             require(amt > 0.0) { "Budget amount must be positive." }
             Budget(HeadsMath.cleanName(it.getString("name")), amt)
-        }
+        }.filterNot { it.name.startsWith(DAY_PREFIX) }
 
         val catsRaw = (0 until catArr.length()).map { idx -> idx to catArr.getJSONObject(idx) }.map { (idx, it) ->
             val kind = it.getString("kind").trim().uppercase()
@@ -426,7 +445,7 @@ object BackupManager {
             if (c.kind == "EXPENSE" && c.name in legacyCapNames) c.copy(budgetRole = BudgetRole.PLANNED) else c
         }
         // A pre-schema-9 backup has no overall value. Seed one exactly like the upgrade does.
-        val budgets = if (schema < 9 && budgets0.none { it.name == OVERALL }) {
+        val budgetsBase = if (schema < 9 && budgets0.none { it.name == OVERALL }) {
             val plannedSum = budgets0
                 .filter { b -> b.name != OVERALL && !b.name.startsWith(DAY_PREFIX) }
                 .sumOf { it.amount }
@@ -443,6 +462,21 @@ object BackupManager {
             val seeded = seedMonthlyBudget(null, plannedSum, openSpend)
             if (seeded > 0.0) budgets0 + Budget(OVERALL, seeded) else budgets0
         } else budgets0
+
+        val expenseNames = cats.asSequence().filter { it.kind == "EXPENSE" }.map { it.name }.toSet()
+        // Schema 10 caps and Safe today choices; older backups have none and count every head.
+        val dailyCaps = (0 until dailyCapsArr.length()).map { dailyCapsArr.getJSONObject(it) }.mapNotNull {
+            val name = HeadsMath.cleanName(it.getString("name"))
+            val amt = requireFinite(it.getDouble("amount"), "daily cap")
+            require(amt > 0.0) { "Daily cap amount must be positive." }
+            if (name in expenseNames) Budget(DAY_PREFIX + name, amt) else null
+        }
+        val budgets = budgetsBase + dailyCaps
+        val monthlyOnly = (0 until monthlyOnlyArr.length())
+            .map { monthlyOnlyArr.opt(it)?.toString().orEmpty() }
+            .map { HeadsMath.cleanName(it) }
+            .filter { it in expenseNames }
+            .toSet()
 
         val recs = (0 until recArr.length()).map { recArr.getJSONObject(it) }.map {
             val type = it.getString("type").trim().uppercase()
@@ -704,7 +738,7 @@ object BackupManager {
 
         return ParsedBackup(o.optLong("exportedAt", 0L), accs, txns, persons, budgets, cats, recs, pending, marks,
             deleted, history, groups, groupMembers, groupDebts, trips, tripMembers, tripDebts,
-            cardCycles, statementMetas, commitments, photos)
+            cardCycles, statementMetas, commitments, monthlyOnly, photos)
     }
 
     /** Validate and summarise before asking the user to confirm a restore. */
@@ -755,6 +789,7 @@ object BackupManager {
                     .onFailure { _ -> d.upsertCommitment(it) }
             }
         }
+        if (c != null) AppPrefs.get(c).setMonthlyOnlyHeads(b.monthlyOnly)
         b.txns.size
     }
 

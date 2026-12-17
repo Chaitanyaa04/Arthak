@@ -614,107 +614,6 @@ fun ThinProgress(
     }
 }
 
-/** Plan gives the same cap each day; Actual re-spreads unspent budget over the days left. */
-@Composable
-fun DailyModeToggle(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) =
-    ModeSwitch(adjusted, onChange, modifier)
-
-/**
- * The daily-allowance card. Same shell as the monthly card: icon, title, one hero amount,
- * one progress line. The hero is what is left across the remaining days; today's own share
- * sits beside the bar so the card answers both questions without repeating itself.
- */
-@Composable
-fun AllowanceCard(
-    label: String, limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val daysOver = limit.leftForDays < -0.004
-    val overToday = limit.left < -0.004
-    val accent = if (daysOver) L.red else L.accent
-    val shape = RoundedCornerShape(22.dp)
-    Column(
-        modifier.fillMaxWidth().clip(shape)
-            .background(Brush.verticalGradient(listOf(L.surface, lerp(L.surface, L.bg, 0.38f))))
-            .border(1.dp, if (daysOver) L.red.copy(alpha = 0.45f) else L.border.copy(alpha = 0.8f), shape)
-            .padding(18.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(accent.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (daysOver) Icons.Rounded.Warning else Icons.Rounded.Savings, null,
-                    tint = accent, modifier = Modifier.size(18.dp)
-                )
-            }
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.width(2.dp))
-                    InfoTip(
-                        "What is left for the days still to come, using Plan or Actual. " +
-                            "Actual carries unspent days forward."
-                    )
-                }
-                Text(
-                    "${if (adjusted) "Actual" else "Plan"} ${inr(limit.allowance)} a day",
-                    color = L.muted, fontSize = 11.sp, maxLines = 1
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            ModeSwitch(adjusted, onModeChange, compact = true)
-        }
-        Spacer(Modifier.height(14.dp))
-        if (!limit.hasCap) {
-            Text(
-                "No daily cap", color = L.muted, fontSize = 30.sp,
-                fontWeight = FontWeight.Light, maxLines = 1
-            )
-            Spacer(Modifier.height(11.dp))
-            ThinProgress(
-                0.0, 1.0, height = 6.dp,
-                fill = accent, track = L.border.copy(alpha = 0.45f)
-            )
-            Spacer(Modifier.height(8.dp))
-            Text("Add a head cap in Budgets to start", color = L.muted, fontSize = 11.sp)
-        } else {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    (if (daysOver) "-" else "") + inr(kotlin.math.abs(limit.leftForDays)),
-                    color = if (daysOver) L.red else L.text,
-                    fontSize = 30.sp, fontWeight = FontWeight.Light, maxLines = 1
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    if (daysOver) "over for the rest" else "left for the rest",
-                    color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp)
-                )
-            }
-            Spacer(Modifier.height(11.dp))
-            ThinProgress(
-                limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 6.dp,
-                fill = if (overToday) L.red else accent, track = L.border.copy(alpha = 0.45f)
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (overToday) "Over by ${inr(kotlin.math.abs(limit.left))} today"
-                    else "${inr(limit.spentToday)} spent today",
-                    color = if (overToday) L.red else L.muted, fontSize = 11.sp, maxLines = 1
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left",
-                    color = L.muted, fontSize = 11.sp, maxLines = 1
-                )
-            }
-        }
-    }
-}
-
 // ---------- home TODAY card ----------
 
 /**
@@ -726,7 +625,7 @@ fun ModeSwitch(
     adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier,
     compact: Boolean = false
 ) {
-    val words = listOf("Plan", "Actual")
+    val words = listOf("Planned", "Adjusted")
     val selected = if (adjusted) 1 else 0
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -803,174 +702,26 @@ fun ModeSwitch(
 }
 
 /**
- * Home TODAY: one card instead of two banners. Balance is the top line and Safe today is
- * the supporting block. Without a cap (or with the daily card off) Balance takes over.
- */
-@Composable
-fun TodayHeroCard(
-    limit: TodayLimit, net: Double, moneyIn: Double, moneyOut: Double, parens: Boolean,
-    adjusted: Boolean, showSafe: Boolean, showCapLink: Boolean,
-    onModeChange: (Boolean) -> Unit, onOpenBudgets: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        modifier.fillMaxWidth().clip(shape).background(L.surface)
-            .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(16.dp)
-    ) {
-        BalanceBlock(net, moneyIn, moneyOut, parens)
-        if (showSafe) {
-            Spacer(Modifier.height(12.dp))
-            Hairline()
-            Spacer(Modifier.height(12.dp))
-            SafeTodayBlock(limit, adjusted, onModeChange)
-        }
-        if (showCapLink) {
-            Spacer(Modifier.height(14.dp))
-            Hairline()
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(onClick = onOpenBudgets),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Text("Set a daily cap in Budgets ›", color = L.muted, fontSize = 12.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SafeTodayBlock(
-    limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit
-) {
-    // At large font scales the words drop below the label instead of fighting for the row.
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val sideBySide = maxWidth >= 240.dp && LocalDensity.current.fontScale <= 1.35f
-        if (sideBySide) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Cap("Safe today", color = L.text)
-                    InfoTip(
-                        "Only heads that have a cap count here.",
-                        points = listOf(
-                            "Plan spreads each cap evenly across the month.",
-                            "Actual re-spreads what is left over the days remaining.",
-                            "Uncapped heads never reduce this number."
-                        )
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                ModeSwitch(adjusted, onModeChange, compact = true)
-            }
-        } else {
-            Column(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Cap("Safe today", color = L.text)
-                    InfoTip(
-                        "Only heads that have a cap count here.",
-                        points = listOf(
-                            "Plan spreads each cap evenly across the month.",
-                            "Actual re-spreads what is left over the days remaining.",
-                            "Uncapped heads never reduce this number."
-                        )
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    ModeSwitch(adjusted, onModeChange, compact = true)
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(6.dp))
-    val over = limit.left < -0.004
-    val days = limit.daysLeft
-    val dayWord = if (days == 1) "day" else "days"
-    val modeName = if (adjusted) "Actual" else "Plan"
-    val heroText = if (over) "−" + magnitudeAmount(-limit.left) else magnitudeAmount(limit.left)
-    val settle = with(LocalDensity.current) { 4.dp.roundToPx() }
-    val tone = if (over) L.red else L.green
-    val spoken = if (over) {
-        "Over by ${inr(-limit.left)} today, $days $dayWord left"
-    } else {
-        "Safe today, ${inr(limit.left)}, $modeName mode, ${inr(limit.leftForDays)} left for $days $dayWord"
-    }
-    Column(Modifier.fillMaxWidth().clearAndSetSemantics {
-        contentDescription = spoken
-        liveRegion = LiveRegionMode.Polite
-    }) {
-        AnimatedContent(
-            targetState = heroText,
-            transitionSpec = {
-                (fadeIn(tween(220)) + slideInVertically(tween(220)) { settle })
-                    .togetherWith(fadeOut(tween(140)))
-            },
-            label = "safeHero"
-        ) { text -> Num(text, size = 22.sp, color = tone) }
-        Spacer(Modifier.height(4.dp))
-        if (over) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Rounded.Warning, contentDescription = null,
-                    tint = L.red, modifier = Modifier.size(13.dp)
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = L.red)) {
-                            append("Over by ${inr(-limit.left)} today")
-                        }
-                        append(" · ")
-                        append("$days $dayWord left")
-                    },
-                    color = L.muted, fontSize = 12.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum")
-                )
-            }
-        } else {
-            Text(
-                "${magnitudeAmount(limit.leftForDays)} · $days $dayWord left",
-                color = L.muted, fontSize = 12.sp,
-                style = TextStyle(fontFeatureSettings = "tnum")
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        ThinProgress(
-            limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 4.dp,
-            fill = if (over) L.red else L.accent, track = L.border.copy(alpha = 0.45f)
-        )
-    }
-}
-
-/**
  * Home TODAY with the Committed / Planned / Open budget: the balance stays the top line and
- * Safe today follows. Both numbers glide on a 400 ms ease-out when a commitment is settled;
- * nothing else on the screen animates.
+ * Safe today follows. The daily amount glides on a 400 ms ease-out when it changes.
  */
 @Composable
 fun HomeBudgetCard(
-    summary: MonthlyBudget,
+    safe: SafeToday,
     net: Double, moneyIn: Double, moneyOut: Double, parens: Boolean,
     adjusted: Boolean, showBudget: Boolean,
     onModeChange: (Boolean) -> Unit, onOpenBudgets: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(20.dp)
-    val safeTarget = if (adjusted) summary.adjustedSafe else summary.evenSafe
-    val safe by animateFloatAsState(
-        targetValue = safeTarget.toFloat(),
+    val perDayValue by animateFloatAsState(
+        targetValue = fromPaise(safe.perDayPaise(adjusted)).toFloat(),
         animationSpec = tween(400, easing = LinearOutSlowInEasing),
         label = "safeToday"
     )
-    val yours by animateFloatAsState(
-        targetValue = summary.yoursToSpend.toFloat(),
-        animationSpec = tween(400, easing = LinearOutSlowInEasing),
-        label = "yoursToSpend"
-    )
-    val aside by animateFloatAsState(
-        targetValue = summary.setAside.toFloat(),
-        animationSpec = tween(400, easing = LinearOutSlowInEasing),
-        label = "setAside"
-    )
+    val leftPaise = safe.leftPaise(adjusted)
+    val over = leftPaise < 0L
+    val perDay = perDayValue.toDouble()
     Column(
         modifier.fillMaxWidth().clip(shape).background(L.surface)
             .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(16.dp)
@@ -980,90 +731,83 @@ fun HomeBudgetCard(
         Spacer(Modifier.height(12.dp))
         Hairline()
         Spacer(Modifier.height(12.dp))
-        if (!summary.hasBudget) {
-            Text(
-                "Set your monthly budget",
-                color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)
-                    .padding(vertical = 6.dp)
-            )
-            Text(
-                "One number for the month. Every head stays Open until you plan it.",
-                color = L.muted, fontSize = 12.sp
-            )
-            return@Column
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val sideBySide = maxWidth >= 240.dp && LocalDensity.current.fontScale <= 1.35f
-            if (sideBySide) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Cap("Safe today", color = L.text)
-                        InfoTip(
-                            "What is yours to spend, spread over the days left.",
-                            points = listOf(
-                                "Yours to spend is what remains after unpaid commitments.",
-                                "Actual spreads that number over the days left.",
-                                "Even keeps the same share for every day of the month."
-                            )
-                        )
+        when {
+            !safe.hasBudget -> {
+                Text(
+                    "Set your monthly budget",
+                    color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)
+                        .padding(vertical = 6.dp)
+                )
+                Text(
+                    "One number for the month. Every head stays Open until you plan it.",
+                    color = L.muted, fontSize = 12.sp
+                )
+            }
+            !safe.hasCountedHeads -> {
+                Text(
+                    "Pick the heads you spend on daily",
+                    color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)
+                        .padding(vertical = 6.dp)
+                )
+                Text(
+                    "Turn on Count in Safe today for the heads you use most days.",
+                    color = L.muted, fontSize = 12.sp
+                )
+            }
+            else -> {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val sideBySide = maxWidth >= 240.dp && LocalDensity.current.fontScale <= 1.35f
+                    if (sideBySide) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Cap("Safe today", color = L.text)
+                            Spacer(Modifier.weight(1f))
+                            ModeSwitch(adjusted, onModeChange, compact = true)
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth()) {
+                            Cap("Safe today", color = L.text)
+                            Spacer(Modifier.height(4.dp))
+                            ModeSwitch(adjusted, onModeChange, compact = true)
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
-                    ModeSwitch(adjusted, onModeChange, compact = true)
                 }
-            } else {
-                Column(Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Cap("Safe today", color = L.text)
-                        InfoTip(
-                            "What is yours to spend, spread over the days left.",
-                            points = listOf(
-                                "Yours to spend is what remains after unpaid commitments.",
-                                "Actual spreads that number over the days left.",
-                                "Even keeps the same share for every day of the month."
-                            )
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    ModeSwitch(adjusted, onModeChange, compact = true)
+                Spacer(Modifier.height(5.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        magnitudeAmount(perDay),
+                        color = if (over) L.red else L.green,
+                        fontSize = 24.sp, fontWeight = FontWeight.Light,
+                        style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "/day", color = L.muted, fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 4.dp), maxLines = 1
+                    )
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (over) "${magnitudeAmount(fromPaise(-leftPaise))} over"
+                    else "${magnitudeAmount(fromPaise(leftPaise))} left",
+                    color = if (over) L.red else L.muted, fontSize = 12.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 2
+                )
+                if (safe.everydayPaise == 0L) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Everyday budget used up", color = L.muted, fontSize = 11.sp, maxLines = 2
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                ThinProgress(
+                    fromPaise(safe.spentTodayPaise), perDay.coerceAtLeast(0.0001), height = 4.dp,
+                    fill = if (over) L.red else L.accent,
+                    track = L.border.copy(alpha = 0.45f)
+                )
             }
         }
-        Spacer(Modifier.height(5.dp))
-        val safeValue = safe.toDouble()
-        Text(
-            if (safeValue < -0.004) "−" + magnitudeAmount(-safeValue) else magnitudeAmount(safeValue),
-            color = if (safeValue < -0.004) L.red else L.green,
-            fontSize = 24.sp, fontWeight = FontWeight.Light,
-            style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Yours to spend ${magnitudeAmount(yours.toDouble())}",
-            color = L.muted, fontSize = 12.sp,
-            style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 2
-        )
-        Spacer(Modifier.height(2.dp))
-        val days = summary.daysLeft
-        val dayWord = if (days == 1) "day" else "days"
-        val setAside = aside.toDouble()
-        Text(
-            buildAnnotatedString {
-                append("$days $dayWord left")
-                if (setAside > 0.5) {
-                    append(" · ")
-                    append("${magnitudeAmount(setAside)} set aside for commitments")
-                }
-            },
-            color = L.muted, fontSize = 12.sp,
-            style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 2
-        )
-        Spacer(Modifier.height(8.dp))
-        ThinProgress(
-            summary.totalSpent, summary.budget.coerceAtLeast(0.0001), height = 4.dp,
-            fill = if (summary.remaining < -0.004) L.red else L.accent,
-            track = L.border.copy(alpha = 0.45f)
-        )
     }
 }
 
