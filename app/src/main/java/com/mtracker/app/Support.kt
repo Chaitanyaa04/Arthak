@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -140,9 +141,13 @@ fun insightSectionLabel(key: String): String = when (key) {
 }
 
 /** Local settings (SharedPreferences). watchApps is the set of package names we watch for payment visits. */
-class AppPrefs private constructor(c: Context) {
-    private val app = c.applicationContext
-    private val sp = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+class AppPrefs private constructor(private val app: Context?, testSp: SharedPreferences?) {
+    private val sp: SharedPreferences =
+        testSp ?: app!!.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    internal constructor(c: Context) : this(c.applicationContext, null)
+    /** JVM unit tests only: exercises preference round-trips without an Android runtime. */
+    internal constructor(sp: SharedPreferences) : this(null, sp)
     val theme = MutableStateFlow(sp.getString("theme", "OLED") ?: "OLED")        // OLED | PAPER | SOFT_DARK | SYSTEM
     val checkinHour = MutableStateFlow(sp.getInt("checkin", 21))                   // -1 = off
     val hideBalances = MutableStateFlow(sp.getBoolean("hide", false))
@@ -176,7 +181,7 @@ class AppPrefs private constructor(c: Context) {
     /** Daily guide is on until the user explicitly hides it; old installs had no key at all. */
     val showDailyCard = MutableStateFlow(if (sp.contains("dailycard")) sp.getBoolean("dailycard", false) else true)
     val adjustedDaily = MutableStateFlow(sp.getBoolean("adjustdaily", false)) // re-spread unspent budget
-    val budgetView = MutableStateFlow(if (sp.getString("budgetview", "DAY") == "MONTH") "MONTH" else "DAY")
+    val budgetView = MutableStateFlow(if (sp.getString("budgetview", "MONTH") == "DAY") "DAY" else "MONTH")
     /** One layout per entry view. Installs that had customised the old shared layout keep it. */
     val entryLayouts = MutableStateFlow(run {
         val legacy = sp.getString("entryform", null)
@@ -254,7 +259,7 @@ class AppPrefs private constructor(c: Context) {
 
     private fun loadEncodedSet(key: String): Set<String> =
         (sp.getString(key, "") ?: "").split(';').filter { it.isNotBlank() }
-            .mapNotNull { runCatching { Uri.decode(it) }.getOrNull() }.toSet()
+            .mapNotNull { runCatching { decodePrefToken(it) }.getOrNull() }.toSet()
 
     private fun loadQuickIds(): List<Long> =
         (sp.getString("quickids", "") ?: "").split(',').mapNotNull { it.toLongOrNull() }
@@ -400,7 +405,7 @@ class AppPrefs private constructor(c: Context) {
         remindersEnabled.value = v
         sp.edit().putBoolean("reminders", v).apply()
         // Turning reminders off clears card jobs immediately; turning them back on re-schedules.
-        CardDueScheduler.sync(app)
+        app?.let { CardDueScheduler.sync(it) }
     }
     fun setLastScan(v: Long) { lastScan.value = v; sp.edit().putLong("lastscan", v).apply() }
     fun setUpdateCheck(v: Boolean) { updateCheck.value = v; sp.edit().putBoolean("updcheck", v).apply() }
@@ -423,25 +428,25 @@ class AppPrefs private constructor(c: Context) {
     fun markCardDueSeen(accountId: Long, periodEnd: Long) {
         val next = cardDueSeen.value + cardDueKey(accountId, periodEnd)
         cardDueSeen.value = next
-        sp.edit().putString("carddue", next.joinToString(";") { Uri.encode(it) }).apply()
+        sp.edit().putString("carddue", next.joinToString(";") { encodePrefToken(it) }).apply()
     }
     fun markUpdateSeen(tags: Set<String>) {
         if (tags.isEmpty()) return
         val next = seenUpdateTags.value + tags
         seenUpdateTags.value = next
-        sp.edit().putString("seenupd", next.joinToString(";") { Uri.encode(it) }).apply()
+        sp.edit().putString("seenupd", next.joinToString(";") { encodePrefToken(it) }).apply()
     }
     fun setDefaultHeadsSeededV6(v: Boolean) { defaultHeadsSeededV6.value = v; sp.edit().putBoolean("headsseedv6", v).apply() }
     fun setShowDailyCard(v: Boolean) { showDailyCard.value = v; sp.edit().putBoolean("dailycard", v).apply() }
     fun setMonthlyOnlyHead(name: String, monthlyOnly: Boolean) {
         val next = monthlyOnlyHeads.value.toMutableSet().apply { if (monthlyOnly) add(name) else remove(name) }
         monthlyOnlyHeads.value = next
-        sp.edit().putString("monthlyonly", next.joinToString(";") { Uri.encode(it) }).apply()
+        sp.edit().putString("monthlyonly", next.joinToString(";") { encodePrefToken(it) }).apply()
     }
     fun setMonthlyOnlyHeads(names: Set<String>) {
         val next = names.filter { it.isNotBlank() }.toSet()
         monthlyOnlyHeads.value = next
-        sp.edit().putString("monthlyonly", next.joinToString(";") { Uri.encode(it) }).apply()
+        sp.edit().putString("monthlyonly", next.joinToString(";") { encodePrefToken(it) }).apply()
     }
     fun setAdjustedDaily(v: Boolean) { adjustedDaily.value = v; sp.edit().putBoolean("adjustdaily", v).apply() }
     fun setBudgetView(v: String) {
@@ -508,7 +513,7 @@ class AppPrefs private constructor(c: Context) {
     fun markBudgetNudge(key: String) {
         val next = budgetNudges.value + key
         budgetNudges.value = next
-        sp.edit().putString("budgetnudge", next.joinToString(";") { Uri.encode(it) }).apply()
+        sp.edit().putString("budgetnudge", next.joinToString(";") { encodePrefToken(it) }).apply()
     }
     fun dismissOpenWarning(month: String) {
         openWarningMonth.value = month
@@ -619,4 +624,42 @@ object MonitorController {
         }
         UsageScanScheduler.sync(c, have && !instant)
     }
+}
+
+/**
+ * Pure percent-encoding for preference tokens, compatible with Android's Uri.encode for the
+ * characters names use. Keeps preference round-trips testable on a plain JVM.
+ */
+internal fun encodePrefToken(s: String): String {
+    val hex = "0123456789ABCDEF"
+    val out = StringBuilder()
+    for (b in s.toByteArray(Charsets.UTF_8)) {
+        val v = b.toInt() and 0xFF
+        val ch = v.toChar()
+        val safe = (v in 'A'.code..'Z'.code) || (v in 'a'.code..'z'.code) ||
+            (v in '0'.code..'9'.code) || ch in "-_.!~*'()"
+        if (safe) out.append(ch)
+        else out.append('%').append(hex[v shr 4]).append(hex[v and 0xF])
+    }
+    return out.toString()
+}
+
+internal fun decodePrefToken(s: String): String {
+    val out = ByteArrayOutputStream()
+    var i = 0
+    while (i < s.length) {
+        val c = s[i]
+        if (c == '%' && i + 2 < s.length) {
+            val hi = Character.digit(s[i + 1], 16)
+            val lo = Character.digit(s[i + 2], 16)
+            if (hi >= 0 && lo >= 0) {
+                out.write((hi shl 4) or lo)
+                i += 3
+                continue
+            }
+        }
+        out.write(c.toString().toByteArray(Charsets.UTF_8))
+        i++
+    }
+    return out.toString(Charsets.UTF_8.name())
 }

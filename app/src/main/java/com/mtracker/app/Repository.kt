@@ -383,34 +383,13 @@ class Repository(private val db: AppDatabase) {
     }
 
     /**
-     * One monthly budget B plus the three kinds of head. All writes keep the old rules true:
-     * allocations may never add up to more than B, past months are never rewritten, and a head
-     * that leaves Committed keeps its history but loses the current month's row.
+     * One monthly budget B plus the three kinds of head. Past months are never rewritten, and a
+     * head that leaves Bills keeps its history but loses the current month's row. Saving never
+     * blocks because Bills + Limits exceed B; the Budget screen shows the over-plan calmly.
      */
     suspend fun setOverallBudget(amount: Double) = db.withTransaction {
-        require(amount.isFinite() && amount >= 0.0) { "Enter a valid budget." }
-        val clean = round2(amount.coerceAtMost(1_000_000_000.0))
-        if (clean <= 0.0) return@withTransaction d.deleteBudget(OVERALL)
-        val (committed, planned) = allocationTotals()
-        require(allocationsFit(clean, committed, planned)) {
-            "Committed and Planned already add up to more than this budget."
-        }
+        val clean = cleanOverallBudget(amount) ?: return@withTransaction d.deleteBudget(OVERALL)
         d.upsertBudget(Budget(OVERALL, clean))
-    }
-
-    private suspend fun allocationTotals(excludeHead: String? = null): Pair<Double, Double> {
-        val amounts = d.allBudgets().associate { it.name to it.amount }
-        var committed = 0.0
-        var planned = 0.0
-        d.allCategories().filter { it.kind == "EXPENSE" && !it.budgetExcluded && it.name != excludeHead }
-            .forEach { head ->
-                val amount = amounts[head.name] ?: 0.0
-                when (head.budgetRole) {
-                    BudgetRole.COMMITTED -> committed += amount
-                    BudgetRole.PLANNED -> planned += amount
-                }
-            }
-        return committed to planned
     }
 
     /** Drops this month's commitment, releasing any expense that pointed at it. */
@@ -434,15 +413,6 @@ class Repository(private val db: AppDatabase) {
         val cleanAmount = round2(amount.coerceIn(0.0, 1_000_000_000.0))
         require(cleanRole == BudgetRole.OPEN || cleanAmount > 0.0) { "Enter an amount for this head." }
         val cleanDue = if (cleanRole == BudgetRole.COMMITTED) dueDay.coerceIn(0, 31) else 0
-        val budget = d.allBudgets().firstOrNull { it.name == OVERALL }?.amount ?: 0.0
-        if (budget > 0.0 && !excluded && cleanRole != BudgetRole.OPEN && cleanAmount > 0.0) {
-            val (otherCommitted, otherPlanned) = allocationTotals(excludeHead = name)
-            val committed = otherCommitted + if (cleanRole == BudgetRole.COMMITTED) cleanAmount else 0.0
-            val planned = otherPlanned + if (cleanRole == BudgetRole.PLANNED) cleanAmount else 0.0
-            require(allocationsFit(budget, committed, planned)) {
-                "Committed and Planned would add up to more than this month's budget."
-            }
-        }
         when {
             cleanRole == BudgetRole.OPEN || cleanAmount <= 0.0 -> d.deleteBudget(name)
             else -> d.upsertBudget(Budget(name, cleanAmount))
@@ -514,11 +484,16 @@ class Repository(private val db: AppDatabase) {
 
     /** Kept for callers that only know a name; the role decides what the amount means. */
     suspend fun setBudget(name: String, amount: Double) = db.withTransaction {
+        // Daily caps share the budgets table under D| and are independent of the monthly role.
+        if (name.startsWith(DAY_PREFIX)) {
+            val clean = round2(amount.coerceIn(0.0, 1_000_000_000.0))
+            if (clean <= 0.0) d.deleteBudget(name) else d.upsertBudget(Budget(name, clean))
+            return@withTransaction
+        }
         if (name == OVERALL) {
             setOverallBudget(amount)
         } else {
             val head = d.categoryByName(name, "EXPENSE")
-                ?: d.categoryByName(name.removePrefix(DAY_PREFIX), "EXPENSE")
             if (head == null) {
                 if (amount <= 0) d.deleteBudget(name) else d.upsertBudget(Budget(name, amount))
             } else if (amount <= 0) {

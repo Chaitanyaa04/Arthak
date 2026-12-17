@@ -176,9 +176,21 @@ fun seedMonthlyBudget(overall: Double?, monthlyCapSum: Double, openSpendLastMont
 
 fun roundUpTo500(v: Double): Double = if (v <= 0.0) 0.0 else ceil(v / 500.0) * 500.0
 
-/** Can these allocations fit inside B? Saving is blocked when they cannot. */
-fun allocationsFit(budget: Double, committed: Double, planned: Double): Boolean =
-    budget <= 0.0 || committed + planned <= budget + 0.004
+fun roundUpTo100(v: Double): Double = if (v <= 0.0) 0.0 else ceil(v / 100.0) * 100.0
+
+/**
+ * The save rule for the monthly budget: only the number itself is validated. Bills and Limits
+ * may already add up to more than this; the Budget screen shows that calmly and never blocks.
+ * Returns null when the budget is cleared (zero).
+ */
+fun cleanOverallBudget(amount: Double): Double? {
+    require(amount.isFinite() && amount >= 0.0) { "Enter a valid budget." }
+    val clean = Math.round(amount.coerceAtMost(1_000_000_000.0) * 100.0) / 100.0
+    return if (clean <= 0.0) null else clean
+}
+
+// Budgets never block saving on Bills + Limits above B. monthSplit() reports that calmly
+// as an over-budget bar and a recovery card instead.
 
 /** A commitment is due on [dueDay]; remind [daysBefore] days ahead. */
 fun dueSoon(dueDay: Int, today: LocalDate, daysBefore: Int = 2): Boolean {

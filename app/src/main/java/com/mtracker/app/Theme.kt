@@ -702,8 +702,8 @@ fun ModeSwitch(
 }
 
 /**
- * Home TODAY with the Committed / Planned / Open budget: the balance stays the top line and
- * Safe today follows. The daily amount glides on a 400 ms ease-out when it changes.
+ * Home TODAY: Balance stays the top card and the shared Safe today card follows when the
+ * daily guide is on.
  */
 @Composable
 fun HomeBudgetCard(
@@ -714,99 +714,22 @@ fun HomeBudgetCard(
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(20.dp)
-    val perDayValue by animateFloatAsState(
-        targetValue = fromPaise(safe.perDayPaise(adjusted)).toFloat(),
-        animationSpec = tween(400, easing = LinearOutSlowInEasing),
-        label = "safeToday"
-    )
-    val leftPaise = safe.leftPaise(adjusted)
-    val over = leftPaise < 0L
-    val perDay = perDayValue.toDouble()
-    Column(
-        modifier.fillMaxWidth().clip(shape).background(L.surface)
-            .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(16.dp)
-    ) {
-        BalanceBlock(net, moneyIn, moneyOut, parens)
-        if (!showBudget) return@Column
-        Spacer(Modifier.height(12.dp))
-        Hairline()
-        Spacer(Modifier.height(12.dp))
-        when {
-            !safe.hasBudget -> {
-                Text(
-                    "Set your monthly budget",
-                    color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)
-                        .padding(vertical = 6.dp)
-                )
-                Text(
-                    "One number for the month. Every head stays Open until you plan it.",
-                    color = L.muted, fontSize = 12.sp
-                )
-            }
-            !safe.hasCountedHeads -> {
-                Text(
-                    "Pick the heads you spend on daily",
-                    color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)
-                        .padding(vertical = 6.dp)
-                )
-                Text(
-                    "Turn on Count in Safe today for the heads you use most days.",
-                    color = L.muted, fontSize = 12.sp
-                )
-            }
-            else -> {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val sideBySide = maxWidth >= 240.dp && LocalDensity.current.fontScale <= 1.35f
-                    if (sideBySide) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Cap("Safe today", color = L.text)
-                            Spacer(Modifier.weight(1f))
-                            ModeSwitch(adjusted, onModeChange, compact = true)
-                        }
-                    } else {
-                        Column(Modifier.fillMaxWidth()) {
-                            Cap("Safe today", color = L.text)
-                            Spacer(Modifier.height(4.dp))
-                            ModeSwitch(adjusted, onModeChange, compact = true)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(5.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        magnitudeAmount(perDay),
-                        color = if (over) L.red else L.green,
-                        fontSize = 24.sp, fontWeight = FontWeight.Light,
-                        style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        "/day", color = L.muted, fontSize = 12.sp,
-                        modifier = Modifier.padding(bottom = 4.dp), maxLines = 1
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (over) "${magnitudeAmount(fromPaise(-leftPaise))} over"
-                    else "${magnitudeAmount(fromPaise(leftPaise))} left",
-                    color = if (over) L.red else L.muted, fontSize = 12.sp,
-                    style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 2
-                )
-                if (safe.everydayPaise == 0L) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Everyday budget used up", color = L.muted, fontSize = 11.sp, maxLines = 2
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                ThinProgress(
-                    fromPaise(safe.spentTodayPaise), perDay.coerceAtLeast(0.0001), height = 4.dp,
-                    fill = if (over) L.red else L.accent,
-                    track = L.border.copy(alpha = 0.45f)
-                )
-            }
+    Column(modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(L.surface)
+                .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(16.dp)
+        ) {
+            BalanceBlock(net, moneyIn, moneyOut, parens)
+        }
+        if (showBudget) {
+            Spacer(Modifier.height(10.dp))
+            SafeTodayCard(
+                safe = safe,
+                adjusted = adjusted,
+                onModeChange = onModeChange,
+                onSetBudget = onOpenBudgets,
+                onPickHeads = onOpenBudgets
+            )
         }
     }
 }

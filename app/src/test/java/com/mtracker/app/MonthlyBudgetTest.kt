@@ -37,10 +37,17 @@ class MonthlyBudgetTest {
     }
 
     @Test
-    fun `allocations may not exceed the monthly budget`() {
-        assertTrue(allocationsFit(10_000.0, 4_000.0, 6_000.0))
-        assertFalse(allocationsFit(10_000.0, 4_000.0, 6_001.0))
-        assertTrue(allocationsFit(0.0, 4_000.0, 6_001.0))
+    fun `allocations above the monthly budget save and show the calm over-plan card`() {
+        assertFalse(monthSplit(10_000.0, 4_000.0, 6_000.0).over)
+        val over = monthSplit(10_000.0, 4_000.0, 6_001.0)
+        assertTrue(over.over)
+        assertEquals(100L, over.overplannedPaise)
+        assertEquals("₹0", over.amountText(SplitPart.EVERYTHING_ELSE))
+        assertEquals("You've planned ₹1 more than your budget.", over.warningText)
+        assertEquals("Raise budget to ₹10,500", over.raiseLabel)
+        assertFalse(monthSplit(0.0, 4_000.0, 6_001.0).over)
+        assertNull(cleanOverallBudget(0.0))
+        assertEquals(10_000.0, cleanOverallBudget(10_000.0))
     }
 
     @Test

@@ -21,22 +21,42 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.max
 
 /**
- * One monthly budget, split into Committed, Planned and Open. No day/month tabs: the month is
- * the unit, and each head is one calm row.
+ * Budgets: a calm Day / Month pair. Month is the default and splits one monthly budget into
+ * Bills, Limits and Everything else; Day shares the Safe today card with Home and lists the
+ * heads counted today with their optional daily caps.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
+    val view by vm.prefs.budgetView.collectAsState()
+    Column(modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp)) {
+            UnderlineTabs(
+                labels = listOf(BudgetCopy.DAY, BudgetCopy.MONTH),
+                selected = if (view == "DAY") 0 else 1,
+                onSelect = { vm.prefs.setBudgetView(if (it == 0) "DAY" else "MONTH") }
+            )
+        }
+        if (view == "DAY") DayPlan(vm, Modifier.weight(1f))
+        else MonthPlan(vm, Modifier.weight(1f))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val txns by vm.txns.collectAsState()
     val budgets by vm.budgets.collectAsState()
     val categories by vm.categories.collectAsState()
@@ -44,6 +64,8 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val reviewed by vm.prefs.budgetReviewed.collectAsState()
     val nudges by vm.prefs.budgetNudges.collectAsState()
     val openWarningMonth by vm.prefs.openWarningMonth.collectAsState()
+    val adjusted by vm.prefs.adjustedDaily.collectAsState()
+    val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
     val accs by vm.accounts.collectAsState()
     val peopleNames by vm.peopleNames.collectAsState()
     val trips by vm.trips.collectAsState()
@@ -56,6 +78,12 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val heads = remember(categories, budgets) { budgetHeads(categories, budgets) }
     val summary = remember(budget, heads, commitments, txns, month, now) {
         budgetSummary(budget, heads, commitments, txns, now)
+    }
+    val safe = remember(budget, heads, monthlyOnly, txns, now) {
+        safeTodaySummary(budget, heads, monthlyOnly, txns, now)
+    }
+    val split = remember(summary.budget, summary.committedTotal, summary.plannedTotal) {
+        monthSplit(summary.budget, summary.committedTotal, summary.plannedTotal)
     }
     val previous = remember(txns, heads, month) { previousMonthSpendByHead(txns, heads, now) }
     val hasPastMonth = remember(txns, month) { txns.any { it.date < monthStart() } }
@@ -73,24 +101,49 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     var editingHead by remember { mutableStateOf<HeadEdit?>(null) }
     var pickingHead by remember { mutableStateOf(false) }
     var editingBudget by remember { mutableStateOf(false) }
+    var budgetPrefill by remember { mutableStateOf<Double?>(null) }
     var drillHead by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(modifier.fillMaxSize()) {
+        item(key = "safe-today") {
+            SafeTodayCard(
+                safe = safe,
+                adjusted = adjusted,
+                onModeChange = { vm.prefs.setAdjustedDaily(it) },
+                onSetBudget = { budgetPrefill = null; editingBudget = true },
+                onPickHeads = { pickingHead = true },
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+        }
         item(key = "hero") {
             BudgetMonthHero(
                 summary = summary,
+                split = split,
                 reviewed = reviewed,
-                onEdit = { vm.prefs.markBudgetReviewed(); editingBudget = true },
-                onReview = { vm.prefs.markBudgetReviewed(); editingBudget = true }
+                onEdit = {
+                    vm.prefs.markBudgetReviewed()
+                    budgetPrefill = null
+                    editingBudget = true
+                },
+                onReview = {
+                    vm.prefs.markBudgetReviewed()
+                    budgetPrefill = null
+                    editingBudget = true
+                },
+                onRaise = {
+                    budgetPrefill = split.raiseToRupees
+                    editingBudget = true
+                },
+                onLowerLimit = { pickingHead = true }
             )
         }
 
         if (summary.committedRows.isNotEmpty()) {
-            item(key = "committed-band") {
+            item(key = "bills-band") {
                 BudgetCard(
-                    "Committed",
-                    "${inr(summary.committedTotal)} for ${summary.committedRows.size} " +
-                        "commitment${if (summary.committedRows.size == 1) "" else "s"}"
+                    BudgetCopy.BILLS,
+                    "${rupees(summary.committedTotal)} across ${summary.committedRows.size} " +
+                        "bill${if (summary.committedRows.size == 1) "" else "s"}"
                 ) {
                     summary.committedRows.forEach { row ->
                         CommittedRow(row, now, pad = 16.dp) { drillHead = row.head.name }
@@ -99,15 +152,16 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
         }
 
-        item(key = "planned-band") {
+        item(key = "limits-band") {
             BudgetCard(
-                "Planned",
-                if (summary.plannedRows.isEmpty()) "No planned caps yet"
-                else "${inr(summary.plannedTotal)} across ${summary.plannedRows.size} heads"
+                BudgetCopy.LIMITS,
+                if (summary.plannedRows.isEmpty()) BudgetCopy.NO_LIMITS_YET
+                else "${rupees(summary.plannedTotal)} across ${summary.plannedRows.size} " +
+                    "limit${if (summary.plannedRows.size == 1) "" else "s"}"
             ) {
                 if (summary.plannedRows.isEmpty()) {
                     Text(
-                        "Plan the heads you can predict. The rest stays Open.",
+                        BudgetCopy.NO_LIMITS_HELP,
                         color = L.muted, fontSize = 12.sp,
                         modifier = Modifier.padding(16.dp)
                     )
@@ -125,9 +179,9 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
         }
 
-        item(key = "open-band") {
-            BudgetCard("Open", "What is left after the commitments and caps") {
-                OpenRow(summary, pad = 16.dp) { drillHead = "" }
+        item(key = "everything-else-band") {
+            BudgetCard(BudgetCopy.EVERYTHING_ELSE, BudgetCopy.EVERYTHING_ELSE_DETAIL) {
+                EverythingElseRow(summary, pad = 16.dp) { drillHead = "" }
             }
         }
 
@@ -135,13 +189,13 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             summary.openSpent > summary.openPool * 0.15 && openWarningMonth != month
         ) {
             item(key = "open-warning") {
-                OpenWarningCard(onDismiss = { vm.prefs.dismissOpenWarning(month) })
+                EverythingElseWarningCard(onDismiss = { vm.prefs.dismissOpenWarning(month) })
             }
         }
 
         if (hasPastMonth && summary.hasBudget && suggestions.isNotEmpty()) {
             item(key = "suggested-band") {
-                BudgetCard("Suggested plans", "Based on last month") {
+                BudgetCard(BudgetCopy.SUGGESTED_LIMITS, BudgetCopy.BASED_ON_LAST_MONTH) {
                     suggestions.forEach { (name, amount) ->
                         SuggestedRow(name, amount, pad = 16.dp) {
                             editingHead = HeadEdit(
@@ -156,7 +210,10 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
 
         item(key = "head-picker") {
             Box(Modifier.padding(24.dp)) {
-                MonoButton("+ Add or change a head", { pickingHead = true }, filled = false)
+                MonoButton(
+                    BudgetCopy.ADD_OR_CHANGE_HEAD, { pickingHead = true },
+                    Modifier.heightIn(min = 48.dp), filled = false
+                )
             }
         }
         item { Spacer(Modifier.height(110.dp)) }
@@ -165,11 +222,15 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     editingHead?.let { edit ->
         HeadBudgetSheet(
             vm = vm, edit = edit,
+            monthlyOnly = monthlyOnly,
+            lastMonth = previous[edit.name] ?: 0.0,
             onDismiss = { editingHead = null }
         )
     }
 
-    if (editingBudget) BudgetAmountSheet(vm, budget) { editingBudget = false }
+    if (editingBudget) {
+        BudgetAmountSheet(vm, budget, budgetPrefill) { editingBudget = false }
+    }
 
     if (pickingHead) HeadPickerSheet(
         heads = heads,
@@ -181,8 +242,8 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     )
 
     drillHead?.let { head ->
-        val isOpenGroup = head.isEmpty()
-        val title = if (isOpenGroup) "Open" else head
+        val isEverythingElse = head.isEmpty()
+        val title = if (isEverythingElse) BudgetCopy.EVERYTHING_ELSE else head
         val zone = java.time.ZoneId.systemDefault()
         val from = remember(now) {
             now.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -192,20 +253,24 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
         // Spent, the entry count and the listed rows all come from this one list.
         val monthTxns = remember(txns, head, from, to, heads) {
-            budgetHeadEntries(txns, if (isOpenGroup) null else head, from, to, heads)
+            budgetHeadEntries(txns, if (isEverythingElse) null else head, from, to, heads)
         }
         HeadTransactionsSheet(
             head = title,
-            periodLabel = "This month",
+            periodLabel = BudgetCopy.THIS_MONTH,
             txns = monthTxns,
             names = names, people = peopleNames, tripNames = tripNames,
             note = when {
-                isOpenGroup -> "Everything in the Open pool"
+                isEverythingElse -> BudgetCopy.EVERYTHING_ELSE_THIS_MONTH
                 else -> summary.committedRows.firstOrNull { it.head.name == head }
-                    ?.let { "${statusLabel(it.status)} · ${inr(it.paid)} of ${inr(it.head.amount)}" }
+                    ?.let {
+                        "${statusLabel(it.status)} · ${spentOfTotal(it.paid, it.head.amount)} ${BudgetCopy.PAID}"
+                    }
                     ?: summary.plannedRows.firstOrNull { it.head.name == head }?.let { row ->
-                        val left = max(0.0, row.head.amount - row.spent)
-                        "${inr(left)} left · ${inr(left / summary.daysLeft.coerceAtLeast(1))}/day left"
+                        val rawLeft = row.head.amount - row.spent
+                        val days = summary.daysLeft.coerceAtLeast(1)
+                        "${leftTodayText(toPaise(rawLeft))} · " +
+                            "${rupees(max(0.0, rawLeft) / days)}/day"
                     }
             },
             onOpen = { drillHead = null; vm.edit(it) },
@@ -222,13 +287,122 @@ fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     }
 }
 
-private fun roundUpTo100(v: Double): Double = Math.ceil(v / 100.0) * 100.0
+/**
+ * The Month tab's head editor: a Bill is an exact payment, a Limit is a monthly ceiling, and
+ * Everything else stays unplanned. Over-budget never blocks saving; see the hero card.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
+    val txns by vm.txns.collectAsState()
+    val budgets by vm.budgets.collectAsState()
+    val categories by vm.categories.collectAsState()
+    val adjusted by vm.prefs.adjustedDaily.collectAsState()
+    val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
+
+    val now = LocalDate.now()
+    val budget = budgets.firstOrNull { it.name == OVERALL }?.amount ?: 0.0
+    val heads = remember(categories, budgets) { budgetHeads(categories, budgets) }
+    val safe = remember(budget, heads, monthlyOnly, txns, now) {
+        safeTodaySummary(budget, heads, monthlyOnly, txns, now)
+    }
+    val previous = remember(txns, heads, now) { previousMonthSpendByHead(txns, heads, now) }
+    val caps = remember(budgets) { dailyCapsByHead(budgets) }
+    val zone = java.time.ZoneId.systemDefault()
+    val todayStart = remember(now) { now.atStartOfDay(zone).toInstant().toEpochMilli() }
+    val tomorrowStart = remember(now) {
+        now.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+    val todayByHead = remember(txns, heads, monthlyOnly, todayStart, tomorrowStart) {
+        safeTodaySpendByHead(txns, todayStart, tomorrowStart, heads, monthlyOnly)
+    }
+    val rows = remember(heads, monthlyOnly, todayByHead, caps) {
+        dayCountedRows(heads, monthlyOnly, todayByHead, caps)
+    }
+    val notCounted = remember(heads, monthlyOnly) { notCountedHeadNames(heads, monthlyOnly) }
+
+    var editingHead by remember { mutableStateOf<HeadEdit?>(null) }
+    var pickingHead by remember { mutableStateOf(false) }
+    var editingBudget by remember { mutableStateOf(false) }
+    var capHead by remember { mutableStateOf<String?>(null) }
+
+    LazyColumn(modifier.fillMaxSize()) {
+        item(key = "safe-today") {
+            SafeTodayCard(
+                safe = safe,
+                adjusted = adjusted,
+                onModeChange = { vm.prefs.setAdjustedDaily(it) },
+                onSetBudget = { editingBudget = true },
+                onPickHeads = { pickingHead = true },
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+        }
+        item(key = "day-heading") {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp)
+            ) {
+                Cap(BudgetCopy.TODAY_COUNTED_HEADS, color = L.muted)
+                Spacer(Modifier.height(2.dp))
+                Text(BudgetCopy.TAP_DAILY_CAP_HINT, color = L.muted, fontSize = 11.sp)
+            }
+        }
+        if (rows.isEmpty()) {
+            item(key = "day-empty") {
+                Text(
+                    BudgetCopy.NO_COUNTED_HEADS, color = L.muted, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                )
+            }
+        } else {
+            items(rows, key = { "dr-${it.name}" }) { row ->
+                CountedHeadRow(row) { capHead = row.name }
+            }
+        }
+        if (notCounted.isNotEmpty()) {
+            item(key = "not-counted") {
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable { pickingHead = true }
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        "${BudgetCopy.NOT_COUNTED}: ${notCounted.joinToString(" · ")}",
+                        color = L.muted, fontSize = 12.sp
+                    )
+                }
+            }
+        }
+        item { Spacer(Modifier.height(110.dp)) }
+    }
+
+    editingHead?.let { edit ->
+        HeadBudgetSheet(
+            vm = vm, edit = edit,
+            monthlyOnly = monthlyOnly,
+            lastMonth = previous[edit.name] ?: 0.0,
+            onDismiss = { editingHead = null }
+        )
+    }
+    if (pickingHead) HeadPickerSheet(
+        heads = heads,
+        onPick = { h ->
+            pickingHead = false
+            editingHead = HeadEdit(h.name, h.role, h.amount, h.dueDay, h.excluded)
+        },
+        onDismiss = { pickingHead = false }
+    )
+    if (editingBudget) BudgetAmountSheet(vm, budget, null) { editingBudget = false }
+    capHead?.let { head ->
+        DailyCapSheet(vm, head, caps[head] ?: 0.0) { capHead = null }
+    }
+}
 
 private data class HeadEdit(
     val name: String, val role: String, val amount: Double, val dueDay: Int, val excluded: Boolean
 )
 
-/** One of the three calm cards: a small header, then its rows. */
+/** One of the three calm cards: a small muted caps header, then its rows. */
 @Composable
 private fun BudgetCard(
     title: String, detail: String, content: @Composable ColumnScope.() -> Unit
@@ -243,9 +417,13 @@ private fun BudgetCard(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(title, color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.weight(1f))
-            Text(detail, color = L.muted, fontSize = 11.sp, maxLines = 1)
+            Cap(title, color = L.muted)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                detail, color = L.muted, fontSize = 11.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f)
+            )
         }
         Hairline(Modifier.padding(horizontal = 16.dp))
         content()
@@ -254,51 +432,140 @@ private fun BudgetCard(
 
 @Composable
 private fun BudgetMonthHero(
-    summary: MonthlyBudget, reviewed: Boolean, onEdit: () -> Unit, onReview: () -> Unit
+    summary: MonthlyBudget,
+    split: MonthSplit,
+    reviewed: Boolean,
+    onEdit: () -> Unit,
+    onReview: () -> Unit,
+    onRaise: () -> Unit,
+    onLowerLimit: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Monthly budget", color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Cap(BudgetCopy.MONTHLY_BUDGET, color = L.muted)
             Spacer(Modifier.weight(1f))
             Box(
-                Modifier.size(34.dp).clip(CircleShape).background(L.surface)
-                    .border(1.dp, L.border, CircleShape).clickable(onClick = onEdit),
+                Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onEdit),
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Rounded.Edit, "Edit monthly budget", tint = L.text, modifier = Modifier.size(16.dp)) }
+            ) {
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(L.surface)
+                        .border(1.dp, L.border, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Edit, "Edit monthly budget", tint = L.text, modifier = Modifier.size(16.dp))
+                }
+            }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         if (!summary.hasBudget) {
-            Text("Not set yet", color = L.text, fontSize = 26.sp, fontWeight = FontWeight.Light)
+            Text(BudgetCopy.NOT_SET_YET, color = L.text, fontSize = 26.sp, fontWeight = FontWeight.Light)
             Spacer(Modifier.height(4.dp))
-            Text("Set one number. Every head stays Open until you plan it.", color = L.muted, fontSize = 12.sp)
+            Text(BudgetCopy.NO_BUDGET_HELP, color = L.muted, fontSize = 12.sp)
             Spacer(Modifier.height(10.dp))
-            MonoButton("Set your monthly budget", onEdit)
+            MonoButton(
+                BudgetCopy.SET_MONTHLY_BUDGET, onEdit,
+                Modifier.heightIn(min = 48.dp)
+            )
         } else {
+            val left = leftOfTotalPaise(toPaise(summary.remaining), toPaise(summary.budget))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Text(inr(summary.budget), color = L.text, fontSize = 30.sp, fontWeight = FontWeight.Light)
-                Spacer(Modifier.width(8.dp))
                 Text(
-                    "${inr(max(0.0, summary.remaining))} left",
-                    color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp)
+                    left.leftText,
+                    color = if (summary.remaining < -0.004) L.warn else L.text,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.Light,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    left.totalText,
+                    color = L.muted,
+                    fontSize = 14.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.padding(bottom = 5.dp)
                 )
             }
             Spacer(Modifier.height(10.dp))
-            ThinProgress(
-                summary.totalSpent, summary.budget.coerceAtLeast(0.0001), height = 6.dp,
-                fill = if (summary.remaining < -0.004) L.red else L.accent,
-                track = L.border.copy(alpha = 0.45f)
-            )
+            MonthSplitBar(split)
             Spacer(Modifier.height(8.dp))
-            Text(
-                "${inr(summary.totalSpent)} spent of ${inr(summary.budget)}",
-                color = L.muted, fontSize = 12.sp, maxLines = 2
-            )
-            if (!reviewed) {
+            split.lines.forEach { line ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(8.dp).clip(CircleShape).background(splitPartColor(split, line.part))
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Cap(line.label, color = L.muted)
+                    Spacer(Modifier.weight(1f))
+                    Num(line.amountText, size = 12.sp, color = L.text)
+                }
+            }
+            if (split.over) {
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    "Review your monthly budget",
-                    color = L.muted, fontSize = 12.sp,
-                    modifier = Modifier.clickable(onClick = onReview).padding(vertical = 4.dp)
+                val shape = RoundedCornerShape(14.dp)
+                Column(
+                    Modifier.fillMaxWidth().clip(shape)
+                        .background(L.warn.copy(alpha = 0.10f))
+                        .border(1.dp, L.warn.copy(alpha = 0.35f), shape)
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        split.warningText ?: "",
+                        color = L.warn, fontSize = 13.sp, fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MonoButton(
+                            split.raiseLabel ?: "", onRaise,
+                            Modifier.weight(1f).heightIn(min = 48.dp)
+                        )
+                        MonoButton(
+                            BudgetCopy.LOWER_A_LIMIT, onLowerLimit,
+                            Modifier.weight(1f).heightIn(min = 48.dp), filled = false
+                        )
+                    }
+                }
+            }
+            if (!reviewed) {
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier.heightIn(min = 48.dp).clickable(onClick = onReview),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(BudgetCopy.REVIEW_MONTHLY_BUDGET, color = L.muted, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun splitPartColor(split: MonthSplit, part: SplitPart): Color = when {
+    split.over -> L.warn
+    part == SplitPart.BILLS -> L.accent
+    part == SplitPart.LIMITS -> L.accent.copy(alpha = 0.55f)
+    else -> L.muted.copy(alpha = 0.45f)
+}
+
+@Composable
+private fun MonthSplitBar(split: MonthSplit) {
+    val shape = RoundedCornerShape(3.dp)
+    Row(
+        Modifier.fillMaxWidth().height(6.dp).clip(shape)
+            .background(L.border.copy(alpha = 0.45f))
+    ) {
+        split.lines.forEach { line ->
+            if (line.fraction > 0f) {
+                Box(
+                    Modifier.weight(line.fraction).fillMaxHeight()
+                        .background(splitPartColor(split, line.part))
                 )
             }
         }
@@ -306,14 +573,16 @@ private fun BudgetMonthHero(
 }
 
 @Composable
-private fun CommittedRow(row: HeadMonth, now: LocalDate, pad: androidx.compose.ui.unit.Dp = 24.dp, onClick: () -> Unit) {
+private fun CommittedRow(row: HeadMonth, now: LocalDate, pad: Dp = 24.dp, onClick: () -> Unit) {
     val due = dueLabel(row.head.dueDay, now)
     val status = statusLabel(row.status)
     val line = if (row.status == CommitmentStatus.SETTLED) {
         status
     } else {
-        listOfNotNull(status, due, "${inr(row.paid)} paid · ${inr(row.unpaid)} to go")
-            .joinToString(" · ")
+        listOfNotNull(
+            status, due,
+            "${rupees(row.paid)} ${BudgetCopy.PAID} · ${rupees(row.unpaid)} ${BudgetCopy.TO_GO}"
+        ).joinToString(" · ")
     }
     Column {
         Row(
@@ -327,11 +596,11 @@ private fun CommittedRow(row: HeadMonth, now: LocalDate, pad: androidx.compose.u
                 Spacer(Modifier.height(2.dp))
                 Text(
                     line, color = if (due == "Overdue" && row.status != CommitmentStatus.SETTLED) L.warn else L.muted,
-                    fontSize = 11.sp, maxLines = 1
+                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Num(inr(row.head.amount), size = 14.sp)
+            Num(rupees(row.head.amount), size = 14.sp)
         }
         Hairline()
     }
@@ -341,7 +610,7 @@ private fun CommittedRow(row: HeadMonth, now: LocalDate, pad: androidx.compose.u
 @Composable
 private fun PlannedRow(
     row: HeadMonth, month: String, nudges: Set<String>,
-    pad: androidx.compose.ui.unit.Dp = 24.dp,
+    pad: Dp = 24.dp,
     onSeen: (String) -> Unit, onClick: () -> Unit
 ) {
     val threshold = nudgeThreshold(row.spent, row.head.amount)
@@ -368,15 +637,14 @@ private fun PlannedRow(
                     Text(row.head.name, color = L.text, fontSize = 15.sp, maxLines = 1)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "${inr(row.spent)} of ${inr(row.head.amount)}",
+                        spentOfTotal(row.spent, row.head.amount),
                         color = L.muted, fontSize = 11.sp, maxLines = 1
                     )
                 }
                 Spacer(Modifier.width(8.dp))
                 Num(
-                    if (row.head.excluded) "Excluded"
-                    else if (row.over) "${inr(row.spent - row.head.amount)} over"
-                    else "${inr(row.head.amount - row.spent)} left",
+                    if (row.head.excluded) BudgetCopy.EXCLUDED
+                    else leftTodayText(toPaise(row.head.amount - row.spent)),
                     size = 12.sp, color = if (row.over) L.red else L.muted
                 )
             }
@@ -388,8 +656,7 @@ private fun PlannedRow(
             if (nudge != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (nudge == 100) "This plan is used up."
-                    else "Most of this plan is used.",
+                    if (nudge == 100) BudgetCopy.LIMIT_USED else BudgetCopy.MOST_LIMIT_USED,
                     color = if (nudge == 100) L.warn else L.muted, fontSize = 11.sp
                 )
             }
@@ -399,7 +666,8 @@ private fun PlannedRow(
 }
 
 @Composable
-private fun OpenRow(summary: MonthlyBudget, pad: androidx.compose.ui.unit.Dp = 24.dp, onClick: () -> Unit) {
+private fun EverythingElseRow(summary: MonthlyBudget, pad: Dp = 24.dp, onClick: () -> Unit) {
+    val shownPool = if (summary.hasBudget) max(0.0, summary.openPool) else 0.0
     Column {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = pad, vertical = 14.dp),
@@ -409,21 +677,21 @@ private fun OpenRow(summary: MonthlyBudget, pad: androidx.compose.ui.unit.Dp = 2
                 Modifier.size(34.dp).clip(CircleShape).background(L.surface)
                     .border(1.dp, L.border, CircleShape),
                 contentAlignment = Alignment.Center
-            ) { Text("O", color = L.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+            ) { Text("E", color = L.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("Open", color = L.text, fontSize = 15.sp)
+                Text(BudgetCopy.EVERYTHING_ELSE, color = L.text, fontSize = 15.sp)
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    if (summary.hasBudget) "${inr(summary.openSpent)} spent from this pool"
-                    else "Set a monthly budget to see this pool",
+                    if (summary.hasBudget) "${spentOfTotal(summary.openSpent, shownPool)} ${BudgetCopy.SPENT}"
+                    else BudgetCopy.EVERYTHING_ELSE_NO_BUDGET,
                     color = L.muted, fontSize = 11.sp, maxLines = 2
                 )
             }
             Spacer(Modifier.width(8.dp))
             Num(
-                if (summary.hasBudget) inr(summary.openPool) else "—",
-                size = 14.sp, color = if (summary.hasBudget && summary.openPool < 0) L.red else L.text
+                if (summary.hasBudget) rupees(shownPool) else "—",
+                size = 14.sp, color = if (summary.hasBudget && summary.openPool < 0) L.warn else L.text
             )
         }
         Hairline()
@@ -431,29 +699,31 @@ private fun OpenRow(summary: MonthlyBudget, pad: androidx.compose.ui.unit.Dp = 2
 }
 
 @Composable
-private fun OpenWarningCard(onDismiss: () -> Unit) {
+private fun EverythingElseWarningCard(onDismiss: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)
             .clip(RoundedCornerShape(14.dp)).background(L.surface)
             .border(1.dp, L.border, RoundedCornerShape(14.dp))
             .padding(14.dp)
     ) {
-        Text("Open spending is above 15% of the pool", color = L.text, fontSize = 13.sp)
+        Text(BudgetCopy.EVERYTHING_ELSE_WARNING, color = L.text, fontSize = 13.sp)
         Spacer(Modifier.height(3.dp))
         Text(
-            "A plan for the heads you use most keeps the rest of the month calm.",
+            BudgetCopy.EVERYTHING_ELSE_WARNING_HELP,
             color = L.muted, fontSize = 12.sp
         )
         Spacer(Modifier.height(6.dp))
-        Text(
-            "Got it", color = L.accent, fontSize = 12.sp,
-            modifier = Modifier.clickable(onClick = onDismiss).padding(vertical = 4.dp)
-        )
+        Box(
+            Modifier.heightIn(min = 48.dp).clickable(onClick = onDismiss),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(BudgetCopy.GOT_IT, color = L.accent, fontSize = 12.sp)
+        }
     }
 }
 
 @Composable
-private fun SuggestedRow(name: String, lastMonth: Double, pad: androidx.compose.ui.unit.Dp = 24.dp, onClick: () -> Unit) {
+private fun SuggestedRow(name: String, lastMonth: Double, pad: Dp = 24.dp, onClick: () -> Unit) {
     Column {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = pad, vertical = 12.dp),
@@ -464,36 +734,45 @@ private fun SuggestedRow(name: String, lastMonth: Double, pad: androidx.compose.
             Column(Modifier.weight(1f)) {
                 Text(name, color = L.text, fontSize = 14.sp, maxLines = 1)
                 Spacer(Modifier.height(2.dp))
-                Text("${inr(lastMonth)} last month", color = L.muted, fontSize = 11.sp)
+                Text(
+                    lastMonthHint(toPaise(lastMonth)) ?: "",
+                    color = L.muted, fontSize = 11.sp
+                )
             }
-            Text("Plan ${inr(roundUpTo100(lastMonth))}", color = L.accent, fontSize = 12.sp)
+            Text(
+                "${BudgetCopy.USE_PREFIX}${rupees(roundUpTo100(lastMonth))}",
+                color = L.accent, fontSize = 12.sp
+            )
         }
         Hairline()
     }
 }
 
 @Composable
-private fun BudgetAmountSheet(vm: MainViewModel, current: Double, onDismiss: () -> Unit) {
-    var value by remember { mutableStateOf(if (current > 0) fmtAmt(current) else "") }
+private fun BudgetAmountSheet(
+    vm: MainViewModel, current: Double, prefill: Double?, onDismiss: () -> Unit
+) {
+    val start = prefill ?: current
+    var value by remember(current, prefill) { mutableStateOf(if (start > 0) fmtAmt(start) else "") }
     var error by remember { mutableStateOf<String?>(null) }
-    AppSheet(onDismiss = onDismiss, heightFraction = 0.46f) {
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.52f) {
         SheetHeader(
-            "Monthly budget",
-            "One number for the whole month",
+            BudgetCopy.MONTHLY_BUDGET,
+            BudgetCopy.ONE_NUMBER,
             onDismiss
         )
-        SheetSection("Amount", "Committed and Planned caps draw from this. The rest is Open.") {
-            Field("Amount (INR)", value, { value = cleanAmount(it) }, kb = KeyboardType.Decimal)
+        SheetSection(BudgetCopy.AMOUNT, BudgetCopy.BUDGET_HELP) {
+            Field(BudgetCopy.AMOUNT_LABEL, value, { value = cleanAmount(it) }, kb = KeyboardType.Decimal)
         }
         if (error != null) Text(error!!, color = L.red, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MonoButton("Clear", {
+            MonoButton(BudgetCopy.CLEAR, {
                 vm.setOverallBudget(0.0, done = onDismiss, fail = { error = it })
-            }, Modifier.weight(1f), filled = false)
-            MonoButton("Save", {
+            }, Modifier.weight(1f).heightIn(min = 48.dp), filled = false)
+            MonoButton(BudgetCopy.SAVE, {
                 val amount = value.toDoubleOrNull() ?: 0.0
                 vm.setOverallBudget(amount, done = onDismiss, fail = { error = it })
-            }, Modifier.weight(1f))
+            }, Modifier.weight(1f).heightIn(min = 48.dp))
         }
     }
 }
@@ -503,26 +782,27 @@ private fun HeadPickerSheet(
     heads: List<MonthHead>, onPick: (MonthHead) -> Unit, onDismiss: () -> Unit
 ) {
     AppSheet(onDismiss = onDismiss, heightFraction = 0.78f) {
-        SheetHeader("Heads", "Tap one to set its role and amount", onDismiss)
+        SheetHeader(BudgetCopy.HEADS, BudgetCopy.HEADS_HELP, onDismiss)
         if (heads.isEmpty()) {
-            Text("Add an expense head first.", color = L.muted, fontSize = 13.sp)
+            Text(BudgetCopy.NO_HEADS, color = L.muted, fontSize = 13.sp)
         }
         heads.sortedWith(compareBy<MonthHead> { roleOrder(it.role) }.thenBy { it.name.lowercase() })
             .forEach { h ->
                 Row(
-                    Modifier.fillMaxWidth().clickable { onPick(h) }.padding(vertical = 11.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onPick(h) }
+                        .padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     HeadTile(h.name, 30.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(h.name, color = L.text, fontSize = 14.sp, maxLines = 1)
-                        Text(roleLabel(h.role), color = L.muted, fontSize = 11.sp)
+                        Text(roleDisplayName(h.role), color = L.muted, fontSize = 11.sp)
                     }
-                    if (h.amount > 0.0) Num(inr(h.amount), size = 13.sp, color = L.muted)
+                    if (h.amount > 0.0) Num(rupees(h.amount), size = 13.sp, color = L.muted)
                     if (h.excluded) {
                         Spacer(Modifier.width(8.dp))
-                        Text("Excluded", color = L.muted, fontSize = 11.sp)
+                        Text(BudgetCopy.EXCLUDED, color = L.muted, fontSize = 11.sp)
                     }
                 }
                 Hairline()
@@ -536,65 +816,178 @@ private fun roleOrder(role: String): Int = when (role) {
     else -> 2
 }
 
-private fun roleLabel(role: String): String = when (role) {
-    BudgetRole.COMMITTED -> "Committed"
-    BudgetRole.PLANNED -> "Planned"
-    else -> "Open"
+@Composable
+private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape)
+            .background(if (selected) L.accent.copy(alpha = 0.12f) else L.bg)
+            .border(1.dp, if (selected) L.accent.copy(alpha = 0.45f) else L.border, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(18.dp).clip(CircleShape)
+                .border(1.5.dp, if (selected) L.accent else L.muted, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) Box(Modifier.size(9.dp).clip(CircleShape).background(L.accent))
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(label, color = L.text, fontSize = 12.sp, maxLines = 2)
+    }
 }
 
 @Composable
 private fun HeadBudgetSheet(
-    vm: MainViewModel, edit: HeadEdit, onDismiss: () -> Unit
+    vm: MainViewModel, edit: HeadEdit, monthlyOnly: Set<String>,
+    lastMonth: Double, onDismiss: () -> Unit
 ) {
-    val roles = listOf(BudgetRole.COMMITTED, BudgetRole.PLANNED, BudgetRole.OPEN)
     var role by remember(edit) { mutableStateOf(edit.role) }
     var amount by remember(edit) { mutableStateOf(if (edit.amount > 0) fmtAmt(edit.amount) else "") }
     var dueDay by remember(edit) { mutableStateOf(if (edit.dueDay in 1..31) edit.dueDay.toString() else "") }
     var excluded by remember(edit) { mutableStateOf(edit.excluded) }
+    var countInSafe by remember(edit) { mutableStateOf(countsInSafeToday(monthlyOnly, edit.name)) }
     var error by remember { mutableStateOf<String?>(null) }
     val name = edit.name
+    val lastMonthPaise = toPaise(lastMonth)
+    val lastHint = lastMonthHint(lastMonthPaise)
+    val useLabel = useLastMonthLabel(lastMonthPaise)
+    val roleChoices = listOf(
+        BudgetRole.COMMITTED to BudgetCopy.BILL_CHOICE,
+        BudgetRole.PLANNED to BudgetCopy.LIMIT_CHOICE,
+        BudgetRole.OPEN to BudgetCopy.EVERYTHING_ELSE_CHOICE
+    )
 
-    AppSheet(onDismiss = onDismiss, heightFraction = 0.72f) {
-        SheetHeader(name.ifBlank { "Head" }, "Committed, Planned or Open", onDismiss)
-        SheetSection("Role", "Committed is a known bill. Planned is a cap. Open is everything else.") {
-            SegmentedChoice(
-                labels = listOf("Committed", "Planned", "Open"),
-                selected = roles.indexOf(role).coerceAtLeast(0),
-                onSelect = { role = roles[it] },
-                fill = true
-            )
-            if (role != BudgetRole.OPEN) {
-                Field(
-                    if (role == BudgetRole.COMMITTED) "Amount (INR)" else "Cap for the month (INR)",
-                    amount, { amount = cleanAmount(it) }, kb = KeyboardType.Decimal
-                )
-            }
-            if (role == BudgetRole.COMMITTED) {
-                Field(
-                    "Due day (optional)", dueDay,
-                    { dueDay = it.filter(Char::isDigit).take(2) }, kb = KeyboardType.Number
-                )
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.82f) {
+        SheetHeader(name.ifBlank { BudgetCopy.HEAD }, BudgetCopy.ROLE_HELP, onDismiss)
+        SheetSection(BudgetCopy.ROLE, BudgetCopy.ROLE_HELP) {
+            roleChoices.forEach { (choiceRole, label) ->
+                ChoiceRow(label, selected = role == choiceRole) { role = choiceRole }
             }
         }
-        SheetSection("Budget", "Excluded heads stay in the ledger but never touch this budget.") {
-            SwitchRow("Exclude from budget", excluded) { excluded = it }
+        if (role != BudgetRole.OPEN) {
+            SheetSection(BudgetCopy.AMOUNT, null) {
+                Field(
+                    if (role == BudgetRole.COMMITTED) BudgetCopy.AMOUNT_LABEL
+                    else BudgetCopy.LIMIT_AMOUNT_LABEL,
+                    amount, { amount = cleanAmount(it) }, kb = KeyboardType.Decimal
+                )
+                if (role == BudgetRole.PLANNED && lastHint != null && useLabel != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(lastHint, color = L.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(10.dp))
+                        Chip(useLabel, selected = false, tall = true) {
+                            amount = fmtAmt(roundUpTo100Paise(lastMonthPaise) / 100.0)
+                        }
+                    }
+                }
+                if (role == BudgetRole.COMMITTED) {
+                    Field(
+                        BudgetCopy.DUE_DAY_LABEL, dueDay,
+                        { dueDay = it.filter(Char::isDigit).take(2) }, kb = KeyboardType.Number
+                    )
+                }
+            }
+        }
+        if (role == BudgetRole.PLANNED) {
+            SheetSection(BudgetCopy.SAFE_TODAY, BudgetCopy.COUNT_HELP) {
+                SwitchRow(BudgetCopy.COUNT_IN_SAFE_TODAY, countInSafe) { countInSafe = it }
+            }
+        }
+        SheetSection(BudgetCopy.BUDGET, BudgetCopy.BUDGET_EXCLUDED) {
+            SwitchRow(BudgetCopy.EXCLUDE_FROM_BUDGET, excluded) { excluded = it }
         }
         if (error != null) Text(error!!, color = L.red, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MonoButton("Clear", {
-                role = BudgetRole.OPEN
-                amount = ""
-                dueDay = ""
-                vm.setHeadBudget(name, BudgetRole.OPEN, 0.0, 0, excluded, done = onDismiss, fail = { error = it })
-            }, Modifier.weight(1f), filled = false)
-            MonoButton("Save", {
-                val parsed = amount.toDoubleOrNull() ?: 0.0
+            MonoButton(BudgetCopy.CLEAR, {
+                vm.prefs.setMonthlyOnlyHead(name, false)
                 vm.setHeadBudget(
-                    name, role, parsed, dueDay.toIntOrNull() ?: 0, excluded,
+                    name, BudgetRole.OPEN, 0.0, 0, excluded,
                     done = onDismiss, fail = { error = it }
                 )
-            }, Modifier.weight(1f))
+            }, Modifier.weight(1f).heightIn(min = 48.dp), filled = false)
+            MonoButton(BudgetCopy.SAVE, {
+                val parsed = if (role == BudgetRole.OPEN) 0.0 else amount.toDoubleOrNull() ?: 0.0
+                if (role == BudgetRole.PLANNED) {
+                    vm.prefs.setMonthlyOnlyHead(name, monthlyOnlyValueFor(countInSafe))
+                } else {
+                    vm.prefs.setMonthlyOnlyHead(name, false)
+                }
+                vm.setHeadBudget(
+                    name, role, parsed,
+                    if (role == BudgetRole.COMMITTED) dueDay.toIntOrNull() ?: 0 else 0,
+                    excluded,
+                    done = onDismiss, fail = { error = it }
+                )
+            }, Modifier.weight(1f).heightIn(min = 48.dp))
         }
+    }
+}
+
+@Composable
+private fun DailyCapSheet(
+    vm: MainViewModel, head: String, current: Double, onDismiss: () -> Unit
+) {
+    var value by remember(head, current) { mutableStateOf(if (current > 0) fmtAmt(current) else "") }
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.52f) {
+        SheetHeader("${BudgetCopy.DAILY_CAP} · $head", BudgetCopy.DAILY_CAP_HELP, onDismiss)
+        SheetSection(BudgetCopy.DAILY_CAP, null) {
+            Field(
+                BudgetCopy.AMOUNT_PER_DAY_LABEL, value, { value = cleanAmount(it) },
+                kb = KeyboardType.Decimal
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton(BudgetCopy.CLEAR, {
+                vm.setBudget(dailyCapBudgetName(head), 0.0)
+                onDismiss()
+            }, Modifier.weight(1f).heightIn(min = 48.dp), filled = false)
+            MonoButton(BudgetCopy.SAVE, {
+                vm.setBudget(dailyCapBudgetName(head), value.toDoubleOrNull() ?: 0.0)
+                onDismiss()
+            }, Modifier.weight(1f).heightIn(min = 48.dp))
+        }
+    }
+}
+
+@Composable
+private fun CountedHeadRow(row: DayCountedRow, onClick: () -> Unit) {
+    Column {
+        Column(
+            Modifier.fillMaxWidth().clickable(onClick = onClick)
+                .padding(horizontal = 24.dp, vertical = 12.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                HeadTile(row.name, 34.dp)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    row.name, color = L.text, fontSize = 15.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                if (row.hasCap) {
+                    Num(row.spentOfCapText, size = 13.sp, color = if (row.over) L.warn else L.text)
+                } else {
+                    Num(rupeesPaise(row.todayPaise), size = 14.sp)
+                }
+            }
+            if (row.hasCap) {
+                Spacer(Modifier.height(8.dp))
+                ThinProgress(
+                    row.todayPaise.toDouble(),
+                    (row.capPaise ?: 1L).toDouble().coerceAtLeast(0.0001),
+                    height = 4.dp,
+                    fill = if (row.over) L.warn else L.accent,
+                    track = L.border.copy(alpha = 0.45f)
+                )
+            } else {
+                Spacer(Modifier.height(2.dp))
+                Text(BudgetCopy.NO_DAILY_CAP_HINT, color = L.muted, fontSize = 11.sp)
+            }
+        }
+        Hairline()
     }
 }
 
@@ -638,20 +1031,33 @@ fun HeadTransactionsSheet(
                         )
                     }
                     Box(
-                        Modifier.size(36.dp).clip(CircleShape).background(L.bg)
-                            .border(1.dp, L.border, CircleShape).clickable(onClick = onEditCap),
+                        Modifier.size(48.dp).clickable(onClick = onEditCap),
                         contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Rounded.Edit, "Edit head", tint = L.text, modifier = Modifier.size(17.dp)) }
+                    ) {
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).background(L.surface)
+                                .border(1.dp, L.border, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Edit, BudgetCopy.EDIT_HEAD, tint = L.text,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Cap("Spent", Modifier.weight(1f), color = L.muted)
-                    Num(inr(net), size = 18.sp, color = L.text)
+                    Cap(BudgetCopy.SPENT, Modifier.weight(1f), color = L.muted)
+                    Num(rupees(net), size = 18.sp, color = L.text)
                 }
                 if (note != null) {
-                    Text(note, color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp))
+                    Text(
+                        note, color = L.muted, fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Hairline()
@@ -659,8 +1065,9 @@ fun HeadTransactionsSheet(
             if (sorted.isEmpty()) {
                 item {
                     Text(
-                        "No entries in this head for $periodLabel.",
-                        color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 16.dp)
+                        "${BudgetCopy.NO_ENTRIES_PREFIX}$periodLabel.",
+                        color = L.muted, fontSize = 13.sp,
+                        modifier = Modifier.padding(24.dp, 16.dp)
                     )
                 }
             } else {
