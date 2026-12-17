@@ -66,9 +66,15 @@ object BudgetCopy {
     const val RAISE_BUDGET_PREFIX = "Raise budget to "
     const val LOWER_A_LIMIT = "Lower a limit"
 
-    const val TODAY_COUNTED_HEADS = "Today · Counted heads"
+    const val TODAY_COUNTED_HEADS = "Heads in Safe today"
+    const val DAY_HEADS_HELP = "Turn a Limit on or off here. Only turned-on heads count in Safe today."
     const val NOT_COUNTED = "Not counted"
-    const val NO_COUNTED_HEADS = "Turn on Count in Safe today for a Limit."
+    const val NO_COUNTED_HEADS = "Turn on a Limit head for Safe today, or set a Limit in the Month tab."
+    const val NOTHING_LEFT_IN_HEADS = "Nothing left in counted heads"
+    const val SAFE_TODAY_INFO = "Only Limit heads turned on for Safe today are included. Bills, Everything else and excluded heads never count."
+    const val SAFE_TODAY_PLANNED_INFO = "Planned: each counted head's Limit is divided by the days in the month."
+    const val SAFE_TODAY_ADJUSTED_INFO = "Adjusted: each counted head's balance left is divided by the days left in the month."
+    const val SAFE_TODAY_REFER_INFO = "See Safe today under Budgets → Day for each head's balance and to turn heads on or off."
     const val LIMIT_USED = "This limit is used."
     const val MOST_LIMIT_USED = "Most of this limit is used."
     const val GOT_IT = "Got it"
@@ -101,7 +107,8 @@ object BudgetCopy {
         BUDGET, BUDGET_EXCLUDED, EXCLUDE_FROM_BUDGET, CLEAR, SAVE, CLEAR_HELPS,
         COUNT_IN_SAFE_TODAY, COUNT_HELP,
         OVER_BUDGET_PREFIX, OVER_BUDGET_SUFFIX, RAISE_BUDGET_PREFIX, LOWER_A_LIMIT,
-        TODAY_COUNTED_HEADS, NOT_COUNTED, NO_COUNTED_HEADS,
+        TODAY_COUNTED_HEADS, DAY_HEADS_HELP, NOT_COUNTED, NO_COUNTED_HEADS, NOTHING_LEFT_IN_HEADS,
+        SAFE_TODAY_INFO, SAFE_TODAY_PLANNED_INFO, SAFE_TODAY_ADJUSTED_INFO, SAFE_TODAY_REFER_INFO,
         LIMIT_USED, MOST_LIMIT_USED, GOT_IT,
         THIS_MONTH, SPENT, EVERYTHING_ELSE_THIS_MONTH, NO_ENTRIES_PREFIX, EDIT_HEAD,
         LAST_MONTH_PREFIX, USE_PREFIX, PAID, TO_GO, SPENT_SUFFIX, LEFT_SUFFIX, OVER_SUFFIX,
@@ -109,8 +116,14 @@ object BudgetCopy {
     )
 
     val dayTabStrings: List<String> = listOf(
-        SAFE_TODAY, TODAY_COUNTED_HEADS, NOT_COUNTED, NO_COUNTED_HEADS,
+        SAFE_TODAY, TODAY_COUNTED_HEADS, DAY_HEADS_HELP, NOT_COUNTED, NO_COUNTED_HEADS,
+        NOTHING_LEFT_IN_HEADS, SAFE_TODAY_INFO, SAFE_TODAY_PLANNED_INFO,
+        SAFE_TODAY_ADJUSTED_INFO, SAFE_TODAY_REFER_INFO,
         CLEAR, SAVE, COUNT_IN_SAFE_TODAY, COUNT_HELP
+    )
+
+    val safeTodayInfoPoints: List<String> = listOf(
+        SAFE_TODAY_PLANNED_INFO, SAFE_TODAY_ADJUSTED_INFO, SAFE_TODAY_REFER_INFO
     )
 
     val allStrings: List<String> = (monthTabStrings + dayTabStrings).distinct()
@@ -198,40 +211,48 @@ fun monthSplit(budget: Double, committed: Double, planned: Double): MonthSplit {
     )
 }
 
-data class DayCountedRow(
+data class DayHeadRow(
     val name: String,
+    val counted: Boolean,
+    val limitPaise: Long,
+    val remainingPaise: Long,
     val todayPaise: Long
 )
 
-/** Today's spend for counted heads, ordered by today's spend. */
-fun dayCountedRows(
+/** Every Limit head that can count in Safe today, so the Day tab can toggle it directly. */
+fun selectableSafeHeads(heads: List<MonthHead>): List<MonthHead> =
+    heads.asSequence()
+        .filter { it.role == BudgetRole.PLANNED && !it.excluded && it.amount > 0.0 }
+        .sortedBy { it.name.lowercase() }
+        .toList()
+
+/** Rows for the Day tab: each selectable head with its balance and whether it counts. */
+fun daySafeHeadRows(
     heads: List<MonthHead>,
     monthlyOnly: Set<String>,
+    beforeByHead: Map<String, Double>,
     todayByHead: Map<String, Double>
-): List<DayCountedRow> {
+): List<DayHeadRow> {
     val counted = countedSafeHeads(heads, monthlyOnly).map { it.name }.toSet()
-    return heads.asSequence()
-        .filter { it.name in counted }
-        .map { h ->
-            DayCountedRow(
-                name = h.name,
-                todayPaise = toPaise(todayByHead[h.name] ?: 0.0)
-            )
-        }
-        .sortedWith(compareByDescending<DayCountedRow> { it.todayPaise }.thenBy { it.name.lowercase() })
-        .toList()
+    return selectableSafeHeads(heads).map { h ->
+        val limit = toPaise(h.amount)
+        val before = toPaise(beforeByHead[h.name] ?: 0.0)
+        val today = toPaise(todayByHead[h.name] ?: 0.0)
+        DayHeadRow(
+            name = h.name,
+            counted = h.name in counted,
+            limitPaise = limit,
+            remainingPaise = limit - before - today,
+            todayPaise = today
+        )
+    }
 }
 
-/** Limits the user chose not to count in Safe today, shown as the quiet "Not counted" link. */
+/** Limits the user chose not to count in Safe today. */
 fun notCountedHeadNames(heads: List<MonthHead>, monthlyOnly: Set<String>): List<String> =
-    heads.asSequence()
-        .filter {
-            it.role == BudgetRole.PLANNED && !it.excluded && it.amount > 0.0 &&
-                it.name in monthlyOnly
-        }
+    selectableSafeHeads(heads)
+        .filter { it.name in monthlyOnly }
         .map { it.name }
-        .sortedBy { it.lowercase() }
-        .toList()
 
 fun roleDisplayName(role: String): String = when (role) {
     BudgetRole.COMMITTED -> BudgetCopy.BILLS

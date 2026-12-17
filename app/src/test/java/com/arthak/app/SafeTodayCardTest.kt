@@ -49,21 +49,22 @@ class SafeTodayCardTest {
         val noHeads = safe(30_000.0, listOf(open("Fun"), committed("Rent", 6_000.0)))
         assertEquals(SafeTodayCardKind.NO_HEADS, safeTodayCardState(noHeads, false).kind)
 
-        val zeroEveryday = safe(
+        val headsUsedUp = safe(
             10_000.0,
-            listOf(planned("Food", 5_000.0), committed("Rent", 10_000.0))
+            listOf(planned("Food", 5_000.0), committed("Rent", 10_000.0)),
+            before = mapOf("Food" to 5_000.0)
         )
-        val zeroState = safeTodayCardState(zeroEveryday, false)
+        val zeroState = safeTodayCardState(headsUsedUp, true)
         assertEquals(SafeTodayCardKind.READY, zeroState.kind)
-        assertEquals("₹333.33", zeroState.amountText)
-        assertTrue(zeroState.everydayZero)
+        assertEquals("₹0", zeroState.amountText)
+        assertTrue(zeroState.headsZero)
     }
 
     @Test
     fun cardShowsFormulaAndLeftForPlannedAndAdjusted() {
         val budget = 20_000.0
         val heads = listOf(
-            planned("Food", 5_000.0),
+            planned("Food", 6_000.0),
             planned("Rent", 3_500.0),
             committed("Bills", 8_000.0)
         )
@@ -71,44 +72,44 @@ class SafeTodayCardTest {
         val s = safe(
             budget, heads, monthlyOnly,
             before = mapOf("Food" to 2_000.0),
-            today = mapOf("Food" to 300.0),
+            today = mapOf("Food" to 100.0),
             daysInMonth = 30, dayOfMonth = 20
         )
         val planned = safeTodayCardState(s, false)
         assertEquals("Food", s.countedHeads.single())
-        assertEquals("₹12,000", rupeesPaise(s.everydayPaise))
-        assertEquals("₹666.66", planned.amountText)
-        assertEquals("₹20,000 ÷ 30d", planned.formulaMath)
-        assertEquals("₹20,000 ÷ 30d · How?", planned.formulaLabel)
-        // ₹666.66 - ₹300 = ₹366.66 left.
-        assertEquals("₹366.66 left", planned.leftText)
+        assertEquals("₹6,000", rupeesPaise(s.limitPaise))
+        assertEquals("₹200", planned.amountText)
+        assertEquals("₹6,000 ÷ 30d", planned.formulaMath)
+        assertEquals("₹6,000 ÷ 30d · How?", planned.formulaLabel)
+        // ₹200 - ₹100 = ₹100 left.
+        assertEquals("₹100 left", planned.leftText)
         assertFalse(planned.over)
-        assertEquals(0.45f, planned.barFraction, 0.001f)
+        assertEquals(0.5f, planned.barFraction, 0.001f)
 
         val adjusted = safeTodayCardState(s, true)
-        assertEquals("₹909.09", adjusted.amountText)
-        assertEquals("₹10,000 ÷ 11d", adjusted.formulaMath)
-        assertEquals("₹609.09 left", adjusted.leftText)
+        assertEquals("₹363.63", adjusted.amountText)
+        assertEquals("₹4,000 ÷ 11d", adjusted.formulaMath)
+        assertEquals("₹263.63 left", adjusted.leftText)
         assertFalse(adjusted.over)
     }
 
     @Test
     fun spendingTodayChangesLeftNotTheDailyAmount() {
-        val heads = listOf(planned("Food", 5_000.0))
+        val heads = listOf(planned("Food", 3_000.0))
         val before = safe(30_000.0, heads)
-        val after = safe(30_000.0, heads, today = mapOf("Food" to 300.0))
+        val after = safe(30_000.0, heads, today = mapOf("Food" to 30.0))
         val beforeState = safeTodayCardState(before, false)
         val afterState = safeTodayCardState(after, false)
         assertEquals(beforeState.amountText, afterState.amountText)
-        assertEquals("₹1,000 left", beforeState.leftText)
-        assertEquals("₹700 left", afterState.leftText)
+        assertEquals("₹100 left", beforeState.leftText)
+        assertEquals("₹70 left", afterState.leftText)
         assertEquals(0.3f, afterState.barFraction)
     }
 
     @Test
     fun overStateMarksTheCardForTheAmberTone() {
         val s = safe(
-            30_000.0, listOf(planned("Food", 5_000.0)),
+            30_000.0, listOf(planned("Food", 30_000.0)),
             today = mapOf("Food" to 1_200.0)
         )
         val state = safeTodayCardState(s, false)
@@ -120,14 +121,14 @@ class SafeTodayCardTest {
     @Test
     fun sheetUsesExactlyTheCardNumbersInBothModes() {
         val heads = listOf(
-            planned("Food", 5_000.0),
+            planned("Food", 6_000.0),
             planned("Rent", 3_500.0),
             committed("Bills", 8_000.0)
         )
         val s = safe(
             20_000.0, heads, monthlyOnly = setOf("Rent"),
             before = mapOf("Food" to 2_000.0),
-            today = mapOf("Food" to 300.0),
+            today = mapOf("Food" to 100.0),
             daysInMonth = 30, dayOfMonth = 20
         )
         val how = safeTodayHow(s)
@@ -141,13 +142,11 @@ class SafeTodayCardTest {
         assertEquals(adjusted.leftText, how.adjustedLeftText)
         assertEquals(adjusted.formulaMath, how.adjustedDivisionText)
 
-        assertEquals("₹20,000", how.budgetText)
-        assertEquals("−₹8,000", how.billsText)
-        assertEquals("₹12,000", how.afterBillsText)
+        assertEquals("₹6,000", how.limitText)
+        assertEquals("₹4,000", how.remainingText)
         assertEquals("−₹2,000", how.spentBeforeText)
-        assertEquals("₹10,000", how.leftForRestText)
-        assertEquals("−₹300", how.plannedSpentTodayText)
-        assertEquals("−₹300", how.adjustedSpentTodayText)
+        assertEquals("−₹100", how.plannedSpentTodayText)
+        assertEquals("−₹100", how.adjustedSpentTodayText)
         assertEquals("Food", how.countedHeadsText)
     }
 

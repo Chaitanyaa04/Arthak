@@ -115,19 +115,22 @@ class BudgetPlanTest {
         val before = mapOf("Food" to 4_000.0)
         val allCounted = safeToday(30_000.0, heads, emptySet(), before, emptyMap(), 30, 10)
         assertEquals(listOf("Food", "Rent", "Gym"), allCounted.countedHeads)
-        assertEquals(toPaise(30_000.0), allCounted.everydayPaise)
-        assertEquals(toPaise(1_000.0), allCounted.perDayPaise(false))
-        assertEquals(123_809L, allCounted.perDayPaise(true))
-        assertEquals(100_000L, allCounted.plannedPaise)
+        assertEquals(toPaise(7_400.0), allCounted.limitPaise)
+        assertEquals(toPaise(3_400.0), allCounted.remainingBeforeTodayPaise)
+        // (5000 + 1500 + 900) / 30 = 246.66/day.
+        assertEquals(24_666L, allCounted.plannedPaise)
+        // (4000 + 1500 + 900) / 21 days left = 161.90/day.
+        assertEquals(16_190L, allCounted.perDayPaise(true))
 
         val foodNotCounted = safeToday(
             30_000.0, heads, setOf("Food"), before, emptyMap(), 30, 10
         )
         assertEquals(listOf("Rent", "Gym"), foodNotCounted.countedHeads)
-        // Uncounted heads no longer reserve a limit; their spend is simply ignored.
-        assertEquals(toPaise(30_000.0), foodNotCounted.everydayPaise)
-        assertEquals(100_000L, foodNotCounted.plannedPaise)
-        assertEquals(142_857L, foodNotCounted.perDayPaise(true))
+        // Food's spend and Limit are excluded; only Rent + Gym stay in the division.
+        assertEquals(toPaise(2_400.0), foodNotCounted.limitPaise)
+        assertEquals(toPaise(2_400.0), foodNotCounted.remainingBeforeTodayPaise)
+        assertEquals(8_000L, foodNotCounted.plannedPaise) // 2400 / 30
+        assertEquals(11_428L, foodNotCounted.perDayPaise(true)) // 2400 / 21
 
         val fromPrefs = FakeSharedPreferences()
         val prefs = AppPrefs(fromPrefs)
@@ -139,7 +142,7 @@ class BudgetPlanTest {
     }
 
     @Test
-    fun countedHeadRowsShowTodaySpendWithoutPerHeadCaps() {
+    fun dayTabRowsListEverySelectableLimitHeadWithBalanceAndCountedState() {
         val heads = listOf(
             planned("Food", 5_000.0),
             planned("Rent", 1_500.0),
@@ -148,6 +151,7 @@ class BudgetPlanTest {
             open("Fun")
         )
         val monthlyOnly = setOf("Gym")
+        val before = mapOf("Food" to 1_000.0)
         val today = mapOf(
             "Food" to 300.0,
             "Rent" to 120.0,
@@ -155,11 +159,16 @@ class BudgetPlanTest {
             "EMI" to 8_000.0,
             "Fun" to 400.0
         )
-        val rows = dayCountedRows(heads, monthlyOnly, today)
+        val rows = daySafeHeadRows(heads, monthlyOnly, before, today)
 
-        assertEquals(listOf("Food", "Rent"), rows.map { it.name })
+        // Every Limit head can be toggled directly; Bills and Everything else stay out.
+        assertEquals(listOf("Food", "Gym", "Rent"), rows.map { it.name })
+        assertTrue(rows[0].counted)
+        assertFalse(rows[1].counted)
+        assertTrue(rows[2].counted)
+        assertEquals(toPaise(5_000.0) - toPaise(1_000.0) - toPaise(300.0), rows[0].remainingPaise)
         assertEquals(toPaise(300.0), rows[0].todayPaise)
-        assertEquals(toPaise(120.0), rows[1].todayPaise)
+        assertEquals(toPaise(1_380.0), rows[2].remainingPaise)
 
         // Not counted only lists Limits the user chose not to count, never Bills or Everything else.
         assertEquals(listOf("Gym"), notCountedHeadNames(heads, setOf("Gym", "EMI", "Fun", "Missing")))
@@ -248,8 +257,10 @@ class BudgetPlanTest {
             " more than your budget.",
             "Raise budget to ",
             "Lower a limit",
-            "Today · Counted heads",
-            "Not counted"
+            "Heads in Safe today",
+            "Not counted",
+            "Only Limit heads turned on for Safe today are included. Bills, Everything else and excluded heads never count.",
+            "See Safe today under Budgets → Day"
         ).forEach { required ->
             assertTrue(
                 BudgetCopy.allStrings.any { it.contains(required) },

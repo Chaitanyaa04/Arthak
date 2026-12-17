@@ -28,14 +28,51 @@ class BudgetMathTest {
     ) = safeToday(budget, heads, monthlyOnly, before, today, daysInMonth, dayOfMonth)
 
     @Test
-    fun dayOneWithNoSpendingSplitsTheMonthlyBudgetAcrossTheMonth() {
+    fun dayOneWithNoSpendingSplitsSelectedHeadLimitsAcrossTheMonth() {
         val s = safe(30_000.0, listOf(planned("Food", 9_000.0)), dayOfMonth = 1, daysInMonth = 30)
-        assertEquals(3_000_000L, s.everydayPaise)
-        assertEquals(100_000L, s.plannedPaise) // Rs 1,000.00
-        assertEquals(100_000L, s.adjustedPaise)
-        assertEquals(100_000L, s.leftPaise(false))
-        assertEquals(100_000L, s.leftPaise(true))
+        assertEquals(900_000L, s.limitPaise)
+        assertEquals(900_000L, s.remainingBeforeTodayPaise)
+        assertEquals(30_000L, s.plannedPaise) // Rs 300.00, Food's Limit divided by 30
+        assertEquals(30_000L, s.adjustedPaise)
+        assertEquals(30_000L, s.leftPaise(false))
+        assertEquals(30_000L, s.leftPaise(true))
         assertEquals(30, s.daysLeft)
+    }
+
+    @Test
+    fun multipleSelectedHeadsAddTheirOwnRemainingBalancesBeforeDividingByDays() {
+        val heads = listOf(planned("Food", 5_000.0), planned("Dining", 3_000.0))
+        val s = safe(
+            30_000.0, heads, before = mapOf("Food" to 1_000.0),
+            dayOfMonth = 20, daysInMonth = 30
+        )
+        assertEquals(800_000L, s.limitPaise)
+        assertEquals(700_000L, s.remainingBeforeTodayPaise) // 4000 in Food + 3000 in Dining
+        assertEquals(266_66L, s.plannedPaise) // 8000 / 30 = 266.66
+        assertEquals(636_36L, s.adjustedPaise) // 7000 / 11 = 636.36
+        assertEquals(listOf("Food", "Dining"), s.countedHeads)
+        assertEquals(400_000L, s.heads[0].remainingPaise)
+        assertEquals(300_000L, s.heads[1].remainingPaise)
+    }
+
+    @Test
+    fun overspendingOneHeadStillReducesTheCombinedBalanceAndIsFlooredAtZero() {
+        val heads = listOf(planned("Food", 5_000.0), planned("Dining", 3_000.0))
+        val s = safe(
+            30_000.0, heads, before = mapOf("Food" to 6_000.0),
+            dayOfMonth = 20, daysInMonth = 30
+        )
+        assertEquals(-100_000L, s.heads[0].remainingPaise)
+        assertEquals(200_000L, s.remainingBeforeTodayPaise)
+        assertEquals(18_181L, s.adjustedPaise) // 2000 / 11
+
+        val allOver = safe(
+            30_000.0, listOf(planned("Food", 5_000.0)), before = mapOf("Food" to 6_000.0),
+            dayOfMonth = 20, daysInMonth = 30
+        )
+        assertEquals(0L, allOver.remainingBeforeTodayPaise)
+        assertEquals(0L, allOver.adjustedPaise)
+        assertTrue(allOver.nothingLeftInHeads)
     }
 
     @Test
@@ -44,28 +81,28 @@ class BudgetMathTest {
             30_000.0, listOf(planned("Food", 9_000.0)),
             before = mapOf("Food" to 5_000.0), dayOfMonth = 11, daysInMonth = 30
         )
-        assertEquals(100_000L, s.plannedPaise)
-        assertEquals(125_000L, s.adjustedPaise) // (30000 - 5000) / 20 = 1250
-        assertEquals(100_000L, s.leftPaise(false))
-        assertEquals(125_000L, s.leftPaise(true))
+        assertEquals(30_000L, s.plannedPaise) // 9000 / 30
+        assertEquals(20_000L, s.adjustedPaise) // (9000 - 5000) / 20 = 200
+        assertEquals(30_000L, s.leftPaise(false))
+        assertEquals(20_000L, s.leftPaise(true))
     }
 
     @Test
     fun spendingTodayChangesLeftNotTheDailyAmount() {
         val s = safe(
-            30_000.0, listOf(planned("Food", 9_000.0)),
-            today = mapOf("Food" to 300.0), dayOfMonth = 1, daysInMonth = 30
+            30_000.0, listOf(planned("Food", 3_000.0)),
+            today = mapOf("Food" to 30.0), dayOfMonth = 1, daysInMonth = 30
         )
-        assertEquals(100_000L, s.plannedPaise)
-        assertEquals(100_000L, s.adjustedPaise)
-        assertEquals(70_000L, s.leftPaise(false))
-        assertEquals(70_000L, s.leftPaise(true))
+        assertEquals(10_000L, s.plannedPaise)
+        assertEquals(10_000L, s.adjustedPaise)
+        assertEquals(7_000L, s.leftPaise(false))
+        assertEquals(7_000L, s.leftPaise(true))
     }
 
     @Test
     fun overspendingTodayGoesNegative() {
         val s = safe(
-            30_000.0, listOf(planned("Food", 9_000.0)),
+            30_000.0, listOf(planned("Food", 30_000.0)),
             today = mapOf("Food" to 1_200.0), dayOfMonth = 1, daysInMonth = 30
         )
         assertEquals(-20_000L, s.leftPaise(false))
@@ -79,31 +116,30 @@ class BudgetMathTest {
             before = mapOf("Food" to 5_000.0), dayOfMonth = 30, daysInMonth = 30
         )
         assertEquals(1, s.daysLeft)
-        assertEquals(100_000L, s.plannedPaise)
-        assertEquals(2_500_000L, s.adjustedPaise) // Rs 25,000 on the final day
+        assertEquals(30_000L, s.plannedPaise)
+        assertEquals(400_000L, s.adjustedPaise) // Rs 4,000 left on the final day
     }
 
     @Test
-    fun nothingCountedStillComputesPlannedFromBudgetButFlagsNoHeads() {
+    fun nothingCountedHasNoSafeTodayAmountEvenWithABudget() {
         val s = safe(
             30_000.0,
             listOf(open("Fun"), committed("Rent", 6_000.0), planned("Hidden", 2_000.0, excluded = true))
         )
         assertFalse(s.hasCountedHeads)
         assertTrue(s.countedHeads.isEmpty())
-        assertEquals(2_400_000L, s.everydayPaise)
-        assertEquals(100_000L, s.plannedPaise)
-        assertEquals(80_000L, s.adjustedPaise)
+        assertEquals(0L, s.limitPaise)
+        assertEquals(0L, s.plannedPaise)
+        assertEquals(0L, s.adjustedPaise)
     }
 
     @Test
-    fun plannedStillComesFromMonthlyBudgetWhenBillsUseTheWholeBudget() {
+    fun billsAndTheRestOfTheBudgetDoNotChangeSelectedHeadSharing() {
         val s = safe(5_000.0, listOf(committed("Rent", 5_000.0), planned("Food", 9_000.0)))
-        assertEquals(0L, s.everydayPaise)
-        assertEquals(16_666L, s.plannedPaise)
-        assertEquals(0L, s.adjustedPaise)
-        assertEquals(16_666L, s.leftPaise(false))
-        assertEquals(0L, s.leftPaise(true))
+        assertEquals(30_000L, s.plannedPaise) // Food alone: 9000 / 30
+        assertEquals(30_000L, s.adjustedPaise)
+        assertEquals(30_000L, s.leftPaise(false))
+        assertEquals(30_000L, s.leftPaise(true))
     }
 
     @Test
@@ -114,10 +150,10 @@ class BudgetMathTest {
             today = mapOf("Rent" to 10_000.0), dayOfMonth = 1, daysInMonth = 30
         )
         assertEquals(0L, s.spentTodayPaise)
-        assertEquals(133_333L, s.plannedPaise)
-        assertEquals(100_000L, s.adjustedPaise)
-        assertEquals(133_333L, s.leftPaise(false))
-        assertEquals(100_000L, s.leftPaise(true))
+        assertEquals(30_000L, s.plannedPaise)
+        assertEquals(30_000L, s.adjustedPaise)
+        assertEquals(30_000L, s.leftPaise(false))
+        assertEquals(30_000L, s.leftPaise(true))
     }
 
     @Test
@@ -131,8 +167,8 @@ class BudgetMathTest {
         )
         assertEquals(0L, s.spentBeforeTodayPaise)
         assertEquals(0L, s.spentTodayPaise)
-        assertEquals(100_000L, s.plannedPaise)
-        assertEquals(100_000L, s.adjustedPaise)
+        assertEquals(30_000L, s.plannedPaise)
+        assertEquals(30_000L, s.adjustedPaise)
     }
 
     @Test
@@ -150,8 +186,8 @@ class BudgetMathTest {
         val s = safeToday(30_000.0, heads, emptySet(), before, today, 31, 16)
         assertEquals(50_000L, s.spentBeforeTodayPaise)
         assertEquals(0L, s.spentTodayPaise)
-        assertEquals(96_774L, s.plannedPaise) // 30000 / 31
-        assertEquals(184_375L, s.adjustedPaise) // (30000 - 500) / 16
+        assertEquals(29_032L, s.plannedPaise) // 9000 / 31
+        assertEquals(53_125L, s.adjustedPaise) // (9000 - 500) / 16
     }
 
     @Test
@@ -161,12 +197,12 @@ class BudgetMathTest {
             today = mapOf("Food" to -200.0), dayOfMonth = 1, daysInMonth = 30
         )
         assertEquals(-20_000L, s.spentTodayPaise)
-        assertEquals(120_000L, s.leftPaise(false))
-        assertEquals(120_000L, s.leftPaise(true))
+        assertEquals(50_000L, s.leftPaise(false)) // 300/day + 200 refund
+        assertEquals(50_000L, s.leftPaise(true))
     }
 
     @Test
-    fun uncountedHeadSpendIsIgnoredWithoutReducingTheBudgetBase() {
+    fun uncountedHeadSpendIsIgnoredWithoutReducingTheCountedBalance() {
         val s = safe(
             30_000.0,
             listOf(planned("Food", 9_000.0), planned("Insurance", 6_000.0)),
@@ -175,10 +211,11 @@ class BudgetMathTest {
             dayOfMonth = 1, daysInMonth = 30
         )
         assertEquals(listOf("Food"), s.countedHeads)
-        assertEquals(3_000_000L, s.everydayPaise)
-        assertEquals(100_000L, s.plannedPaise)
-        // Only the counted Food spend lowers Adjusted; Insurance is ignored.
-        assertEquals(90_000L, s.adjustedPaise)
+        assertEquals(900_000L, s.limitPaise)
+        assertEquals(600_000L, s.remainingBeforeTodayPaise)
+        assertEquals(30_000L, s.plannedPaise)
+        // Only the counted Food head is divided; Insurance is ignored.
+        assertEquals(20_000L, s.adjustedPaise)
     }
 
     @Test

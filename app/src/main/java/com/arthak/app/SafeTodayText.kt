@@ -98,7 +98,7 @@ data class SafeTodayCardState(
     val over: Boolean = false,
     val formulaMath: String = "",
     val barFraction: Float = 0f,
-    val everydayZero: Boolean = false
+    val headsZero: Boolean = false
 ) {
     val formulaLabel: String get() = if (formulaMath.isEmpty()) "" else "$formulaMath · How?"
 }
@@ -126,21 +126,19 @@ fun safeTodayCardState(safe: SafeToday, adjusted: Boolean): SafeTodayCardState =
             over = over,
             formulaMath = "${rupeesPaise(safe.basisPaise(adjusted))} ÷ ${safe.divisor(adjusted)}d",
             barFraction = fraction,
-            everydayZero = safe.everydayPaise == 0L
+            headsZero = safe.nothingLeftInHeads
         )
     }
 }
 
 data class SafeTodayHow(
-    val budgetText: String,
-    val billsText: String,
-    val afterBillsText: String,
+    val limitText: String,
+    val remainingText: String,
     val plannedDivisionText: String,
     val plannedPerDayText: String,
     val plannedSpentTodayText: String,
     val plannedLeftText: String,
     val spentBeforeText: String,
-    val leftForRestText: String,
     val adjustedDivisionText: String,
     val adjustedPerDayText: String,
     val adjustedSpentTodayText: String,
@@ -151,20 +149,18 @@ data class SafeTodayHow(
 fun safeTodayHow(safe: SafeToday): SafeTodayHow {
     val plannedLeft = safe.leftPaise(false)
     val adjustedLeft = safe.leftPaise(true)
-    val leftForRest = safe.basisPaise(true)
+    val remaining = safe.basisPaise(true)
     val days = safe.divisor(false)
     val daysLeft = safe.divisor(true)
     return SafeTodayHow(
-        budgetText = rupeesPaise(safe.budgetPaise),
-        billsText = signedRupeesPaise(-safe.committedPaise),
-        afterBillsText = rupeesPaise(safe.everydayPaise),
-        plannedDivisionText = "${rupeesPaise(safe.budgetPaise)} ÷ ${days}d",
+        limitText = rupeesPaise(safe.basisPaise(false)),
+        remainingText = rupeesPaise(remaining),
+        plannedDivisionText = "${rupeesPaise(safe.basisPaise(false))} ÷ ${days}d",
         plannedPerDayText = rupeesPaise(safe.perDayPaise(false)),
         plannedSpentTodayText = signedRupeesPaise(-safe.spentTodayPaise),
         plannedLeftText = leftTodayText(plannedLeft),
         spentBeforeText = signedRupeesPaise(-safe.spentBeforeTodayPaise),
-        leftForRestText = rupeesPaise(leftForRest),
-        adjustedDivisionText = "${rupeesPaise(leftForRest)} ÷ ${daysLeft}d",
+        adjustedDivisionText = "${rupeesPaise(remaining)} ÷ ${daysLeft}d",
         adjustedPerDayText = rupeesPaise(safe.perDayPaise(true)),
         adjustedSpentTodayText = signedRupeesPaise(-safe.spentTodayPaise),
         adjustedLeftText = leftTodayText(adjustedLeft),

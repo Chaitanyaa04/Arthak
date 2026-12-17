@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
@@ -34,8 +35,8 @@ import kotlin.math.max
 
 /**
  * Budgets: a calm Day / Month pair. Month is the default and splits one monthly budget into
- * Bills, Limits and Everything else; Day shares the Safe today card with Home and lists the
- * heads counted today.
+ * Bills, Limits and Everything else; Day shares the Safe today card with Home and lets each
+ * Limit head be turned on or off directly for Safe today.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -292,22 +293,22 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val safe = remember(budget, heads, monthlyOnly, txns, now) {
         safeTodaySummary(budget, heads, monthlyOnly, txns, now)
     }
-    val previous = remember(txns, heads, now) { previousMonthSpendByHead(txns, heads, now) }
     val zone = java.time.ZoneId.systemDefault()
+    val monthStart = remember(now) { now.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli() }
     val todayStart = remember(now) { now.atStartOfDay(zone).toInstant().toEpochMilli() }
     val tomorrowStart = remember(now) {
         now.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
     }
-    val todayByHead = remember(txns, heads, monthlyOnly, todayStart, tomorrowStart) {
-        safeTodaySpendByHead(txns, todayStart, tomorrowStart, heads, monthlyOnly)
+    val beforeByHead = remember(txns, heads, monthStart, todayStart) {
+        safeTodaySpendByHead(txns, monthStart, todayStart, heads, emptySet())
     }
-    val rows = remember(heads, monthlyOnly, todayByHead) {
-        dayCountedRows(heads, monthlyOnly, todayByHead)
+    val todayByHead = remember(txns, heads, todayStart, tomorrowStart) {
+        safeTodaySpendByHead(txns, todayStart, tomorrowStart, heads, emptySet())
     }
-    val notCounted = remember(heads, monthlyOnly) { notCountedHeadNames(heads, monthlyOnly) }
+    val rows = remember(heads, monthlyOnly, beforeByHead, todayByHead) {
+        daySafeHeadRows(heads, monthlyOnly, beforeByHead, todayByHead)
+    }
 
-    var editingHead by remember { mutableStateOf<HeadEdit?>(null) }
-    var pickingHead by remember { mutableStateOf(false) }
     var editingBudget by remember { mutableStateOf(false) }
 
     LazyColumn(modifier.fillMaxSize()) {
@@ -317,16 +318,17 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
                 adjusted = adjusted,
                 onModeChange = { vm.prefs.setAdjustedDaily(it) },
                 onSetBudget = { editingBudget = true },
-                onPickHeads = { pickingHead = true },
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
             )
         }
         item(key = "day-heading") {
-            Cap(
-                BudgetCopy.TODAY_COUNTED_HEADS,
-                Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp),
-                color = L.muted
-            )
+            Column(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 4.dp)
+            ) {
+                Cap(BudgetCopy.TODAY_COUNTED_HEADS, color = L.muted)
+                Spacer(Modifier.height(2.dp))
+                Text(BudgetCopy.DAY_HEADS_HELP, color = L.muted, fontSize = 11.sp)
+            }
         }
         if (rows.isEmpty()) {
             item(key = "day-empty") {
@@ -336,44 +338,15 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
                 )
             }
         } else {
-            items(rows, key = { "dr-${it.name}" }) { row ->
-                CountedHeadRow(row)
-            }
-        }
-        if (notCounted.isNotEmpty()) {
-            item(key = "not-counted") {
-                Box(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .clickable { pickingHead = true }
-                        .padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Text(
-                        "${BudgetCopy.NOT_COUNTED}: ${notCounted.joinToString(" · ")}",
-                        color = L.muted, fontSize = 12.sp
-                    )
+            items(rows, key = { "dh-${it.name}" }) { row ->
+                SafeHeadChoiceRow(row) {
+                    vm.prefs.setMonthlyOnlyHead(row.name, monthlyOnlyValueFor(!row.counted))
                 }
             }
         }
         item { Spacer(Modifier.height(110.dp)) }
     }
 
-    editingHead?.let { edit ->
-        HeadBudgetSheet(
-            vm = vm, edit = edit,
-            monthlyOnly = monthlyOnly,
-            lastMonth = previous[edit.name] ?: 0.0,
-            onDismiss = { editingHead = null }
-        )
-    }
-    if (pickingHead) HeadPickerSheet(
-        heads = heads,
-        onPick = { h ->
-            pickingHead = false
-            editingHead = HeadEdit(h.name, h.role, h.amount, h.dueDay, h.excluded)
-        },
-        onDismiss = { pickingHead = false }
-    )
     if (editingBudget) BudgetAmountSheet(vm, budget, null) { editingBudget = false }
 }
 
@@ -906,20 +879,39 @@ private fun HeadBudgetSheet(
 }
 
 @Composable
-private fun CountedHeadRow(row: DayCountedRow) {
+private fun SafeHeadChoiceRow(row: DayHeadRow, onToggle: () -> Unit) {
     Column {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().clickable(onClick = onToggle)
+                .padding(horizontal = 24.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             HeadTile(row.name, 34.dp)
             Spacer(Modifier.width(12.dp))
-            Text(
-                row.name, color = L.text, fontSize = 15.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    row.name, color = L.text, fontSize = 15.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                val balance = if (row.remainingPaise < 0L) {
+                    "${rupeesPaise(-row.remainingPaise)} over"
+                } else {
+                    "${rupeesPaise(row.remainingPaise)} left"
+                }
+                val today = if (row.todayPaise != 0L) " · ${rupeesPaise(row.todayPaise)} today" else ""
+                Text(
+                    "$balance of ${rupeesNumberPaise(row.limitPaise)}$today",
+                    color = if (row.remainingPaise < 0L) L.warn else L.muted,
+                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
             Spacer(Modifier.width(8.dp))
-            Num(rupeesPaise(row.todayPaise), size = 14.sp)
+            Switch(
+                checked = row.counted,
+                onCheckedChange = { onToggle() },
+                colors = appSwitchColors()
+            )
         }
         Hairline()
     }

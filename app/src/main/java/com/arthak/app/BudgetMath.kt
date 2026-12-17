@@ -13,37 +13,54 @@ fun countedSafeHeads(heads: List<MonthHead>, monthlyOnly: Set<String>): List<Mon
         it.role == BudgetRole.PLANNED && !it.excluded && it.amount > 0.0 && it.name !in monthlyOnly
     }
 
+/** One counted head's balance and spend, used by the Safe today card and the Day tab. */
+data class SafeTodayHead(
+    val name: String,
+    val limitPaise: Long,
+    val spentBeforeTodayPaise: Long,
+    val spentTodayPaise: Long,
+    /** Limit minus spend before today; negative when this head is already over its Limit. */
+    val remainingPaise: Long
+) {
+    /** Limit minus all spend in this head this month, including today. */
+    fun remainingTodayPaise(): Long = remainingPaise - spentTodayPaise
+}
+
 /**
- * The honest "safe to spend today" number.
+ * The honest "safe to spend today" number, built only from the Limit heads selected for it.
  *
- * Planned is simply the monthly budget spread evenly across the month. Adjusted reserves the
- * month's Bills first and spreads what is left after earlier spending across the days still to
- * come. No per-head daily cap or limit is subtracted.
+ * Planned spreads the selected heads' full Limits across the days in the month. Adjusted adds
+ * up what is left in those heads after earlier spending and spreads that over the days still to
+ * come. Bills, Everything else, uncounted heads and the rest of the monthly budget never change
+ * the number.
  *
  * Spending only counts for counted heads, so a big one-off purchase in an Open head cannot
  * silently eat the allowance. Refunds reduce that spend; commitment-settling rows never do.
  */
 data class SafeToday(
     val budgetPaise: Long,
-    val committedPaise: Long,
-    /** Monthly budget minus Bills; the base that earlier spending reduces in Adjusted. */
-    val everydayPaise: Long,
+    /** Sum of the selected heads' Limits. */
+    val limitPaise: Long,
+    /** Sum of what is left in the selected heads before today, never below zero. */
+    val remainingBeforeTodayPaise: Long,
     val spentBeforeTodayPaise: Long,
     val spentTodayPaise: Long,
     val daysInMonth: Int,
     val daysLeft: Int,
     val plannedPaise: Long,
     val adjustedPaise: Long,
-    val countedHeads: List<String>
+    val heads: List<SafeTodayHead>
 ) {
     val hasBudget: Boolean get() = budgetPaise > 0L
-    val hasCountedHeads: Boolean get() = countedHeads.isNotEmpty()
+    val hasCountedHeads: Boolean get() = heads.isNotEmpty()
+    val countedHeads: List<String> get() = heads.map { it.name }
+    val nothingLeftInHeads: Boolean get() = remainingBeforeTodayPaise == 0L
 
     fun perDayPaise(adjusted: Boolean): Long = if (adjusted) adjustedPaise else plannedPaise
 
     /** The amount divided by the day count, shown beside the number and in the "How?" sheet. */
     fun basisPaise(adjusted: Boolean): Long =
-        if (adjusted) maxOf(0L, everydayPaise - spentBeforeTodayPaise) else budgetPaise
+        if (adjusted) remainingBeforeTodayPaise else limitPaise
 
     fun divisor(adjusted: Boolean): Int = if (adjusted) daysLeft else daysInMonth
 
@@ -65,38 +82,45 @@ fun safeToday(
     dayOfMonth: Int
 ): SafeToday {
     val counted = countedSafeHeads(heads, monthlyOnly)
-    val countedNames = counted.map { it.name }
-    val countedSet = countedNames.toSet()
-
-    val committed = heads.asSequence()
-        .filter { it.role == BudgetRole.COMMITTED && !it.excluded }
-        .sumOf { toPaise(it.amount) }
-
-    val budgetPaise = toPaise(budget).coerceAtLeast(0L)
-    val afterBills = (budgetPaise - committed).coerceAtLeast(0L)
-    val spentBefore = countedSet.sumOf { toPaise(spentBeforeTodayByHead[it] ?: 0.0) }
-    val spentToday = countedSet.sumOf { toPaise(spentTodayByHead[it] ?: 0.0) }
 
     val days = daysInMonth.coerceAtLeast(1)
     val day = if (dayOfMonth <= 0) 1 else dayOfMonth.coerceAtMost(days)
     val daysLeft = (days - day + 1).coerceAtLeast(1)
 
-    // Planned comes straight from the monthly budget; Adjusted spends what is left for the
-    // remaining days after Bills and earlier spending.
-    val planned = budgetPaise / days
-    val adjusted = maxOf(0L, afterBills - spentBefore) / daysLeft
+    // Each selected head keeps its own balance and spend. The total divided by days is the sum
+    // of those balances, never the whole monthly budget or money outside the selected heads.
+    val rows = counted.map { head ->
+        val limit = toPaise(head.amount)
+        val before = toPaise(spentBeforeTodayByHead[head.name] ?: 0.0)
+        val today = toPaise(spentTodayByHead[head.name] ?: 0.0)
+        SafeTodayHead(
+            name = head.name,
+            limitPaise = limit,
+            spentBeforeTodayPaise = before,
+            spentTodayPaise = today,
+            remainingPaise = limit - before
+        )
+    }
+    val limitTotal = rows.sumOf { it.limitPaise }
+    val spentBefore = rows.sumOf { it.spentBeforeTodayPaise }
+    val spentToday = rows.sumOf { it.spentTodayPaise }
+    val remainingTotal = rows.sumOf { it.remainingPaise }.coerceAtLeast(0L)
+
+    val budgetPaise = toPaise(budget).coerceAtLeast(0L)
+    val planned = limitTotal / days
+    val adjusted = remainingTotal / daysLeft
 
     return SafeToday(
         budgetPaise = budgetPaise,
-        committedPaise = committed,
-        everydayPaise = afterBills,
+        limitPaise = limitTotal,
+        remainingBeforeTodayPaise = remainingTotal,
         spentBeforeTodayPaise = spentBefore,
         spentTodayPaise = spentToday,
         daysInMonth = days,
         daysLeft = daysLeft,
         plannedPaise = planned,
         adjustedPaise = adjusted,
-        countedHeads = countedNames
+        heads = rows
     )
 }
 

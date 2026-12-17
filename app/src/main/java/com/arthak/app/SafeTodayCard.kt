@@ -54,7 +54,6 @@ fun SafeTodayCard(
     adjusted: Boolean,
     onModeChange: (Boolean) -> Unit,
     onSetBudget: () -> Unit,
-    onPickHeads: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val state = remember(safe, adjusted) { safeTodayCardState(safe, adjusted) }
@@ -76,13 +75,19 @@ fun SafeTodayCard(
             val compact = safeCardCompact(maxWidth.value, LocalDensity.current.fontScale)
             if (state.kind == SafeTodayCardKind.READY && compact) {
                 Column(Modifier.fillMaxWidth()) {
-                    Cap("Safe today", color = L.muted)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Cap("Safe today", color = L.muted)
+                        InfoTip(BudgetCopy.SAFE_TODAY_INFO, BudgetCopy.safeTodayInfoPoints)
+                    }
                     Spacer(Modifier.height(2.dp))
                     ModeSwitch(adjusted, onModeChange, compact = true)
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Cap("Safe today", color = L.muted)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Cap("Safe today", color = L.muted)
+                        InfoTip(BudgetCopy.SAFE_TODAY_INFO, BudgetCopy.safeTodayInfoPoints)
+                    }
                     if (state.kind == SafeTodayCardKind.READY) {
                         Spacer(Modifier.weight(1f))
                         ModeSwitch(adjusted, onModeChange, compact = true)
@@ -99,10 +104,9 @@ fun SafeTodayCard(
             }
             SafeTodayCardKind.NO_HEADS -> {
                 Spacer(Modifier.height(10.dp))
-                CardCta("Pick the heads you spend on daily", onPickHeads)
                 Text(
-                    "Turn on Count in Safe today for the heads you use most days.",
-                    color = L.muted, fontSize = 12.sp
+                    BudgetCopy.NO_COUNTED_HEADS,
+                    color = L.text, fontSize = 14.sp, fontWeight = FontWeight.Medium
                 )
             }
             SafeTodayCardKind.READY -> {
@@ -165,10 +169,10 @@ fun SafeTodayCard(
                                         FormulaLink(detail.formulaMath, onHow = { showHow = true })
                                     }
                                 }
-                                if (detail.everydayZero) {
+                                if (detail.headsZero) {
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        "Nothing left after Bills",
+                                        BudgetCopy.NOTHING_LEFT_IN_HEADS,
                                         color = L.muted, fontSize = 11.sp, maxLines = 2
                                     )
                                 }
@@ -191,8 +195,7 @@ fun SafeTodayCard(
     if (showHow) {
         SafeTodayHowSheet(
             safe = safe,
-            onDismiss = { showHow = false },
-            onChangeHeads = onPickHeads
+            onDismiss = { showHow = false }
         )
     }
 }
@@ -232,53 +235,45 @@ private fun FormulaLink(formulaMath: String, onHow: () -> Unit) {
 @Composable
 private fun SafeTodayHowSheet(
     safe: SafeToday,
-    onDismiss: () -> Unit,
-    onChangeHeads: () -> Unit
+    onDismiss: () -> Unit
 ) {
     val how = remember(safe) { safeTodayHow(safe) }
-    val restLabel = daysLeftText(safe.daysLeft - 1)
     AppSheet(onDismiss = onDismiss, heightFraction = 0.88f) {
         SheetHeader(
             "How Safe today works",
-            "Planned spreads the monthly budget. Adjusted spreads what is left after Bills and spending.",
+            "Only the selected Limit heads count. Each head's balance is divided by days.",
             onDismiss
         )
-        SheetSection("Monthly budget") {
-            HowRow("Monthly budget", how.budgetText)
-            HowRow("Minus Bills", how.billsText)
-            HowRow("After Bills", how.afterBillsText, strong = true)
+        SheetSection("Counted heads") {
+            Text(how.countedHeadsText, color = L.text, fontSize = 13.sp, maxLines = 3)
+            safe.heads.forEach { head ->
+                HowRow(
+                    head.name,
+                    "${leftTodayText(head.remainingPaise)} of ${rupeesNumberPaise(head.limitPaise)}"
+                )
+            }
+            Text(
+                BudgetCopy.SAFE_TODAY_INFO,
+                color = L.muted, fontSize = 11.sp
+            )
+            Text(
+                "Turn heads on or off in the Day tab below.",
+                color = L.muted, fontSize = 11.sp
+            )
         }
-        SheetSection("Planned · monthly budget over the month") {
+        SheetSection("Planned · Limits over the month") {
+            HowRow("Counted Limits", how.limitText)
             HowRow("Planned division", "${how.plannedDivisionText} = ${how.plannedPerDayText}/day")
             HowRow("Spent today", how.plannedSpentTodayText)
             HowRow("Left today", how.plannedLeftText, strong = true)
         }
-        SheetSection("Adjusted · what is left over days left") {
-            HowRow("After Bills", how.afterBillsText)
+        SheetSection("Adjusted · balances over days left") {
+            HowRow("Counted Limits", how.limitText)
             HowRow("Spent before today", how.spentBeforeText)
-            HowRow(restLabel, how.leftForRestText, strong = true)
+            HowRow("Balance left", how.remainingText, strong = true)
             HowRow("Adjusted division", "${how.adjustedDivisionText} = ${how.adjustedPerDayText}/day")
             HowRow("Spent today", how.adjustedSpentTodayText)
             HowRow("Left today", how.adjustedLeftText, strong = true)
-        }
-        SheetSection("Counted heads") {
-            Text(how.countedHeadsText, color = L.text, fontSize = 13.sp, maxLines = 3)
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
-                    onDismiss()
-                    onChangeHeads()
-                },
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Text(
-                    "Change counted heads",
-                    color = L.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium
-                )
-            }
-            Text(
-                "Only counted heads reduce Adjusted. Bills come out first.",
-                color = L.muted, fontSize = 11.sp
-            )
         }
     }
 }

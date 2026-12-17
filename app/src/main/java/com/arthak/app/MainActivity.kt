@@ -394,7 +394,10 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                             onDelete = { tx -> deleteTxn(tx) },
                             onPending = { p, a -> if (a == "DISMISS") vm.dismissPending(p) else vm.fromPending(p, a) },
                             focusPending = pendingFocus,
-                            onOpenBudgets = { tab = 2 }
+                            onOpenBudgets = {
+                                vm.prefs.setBudgetView("DAY")
+                                tab = 2
+                            }
                         )
                         1 -> AccountsScreen(vm, onTransfer = { vm.newDraft("TRANSFER") },
                             onMsg = { m -> scope.launch { snackbar.showSnackbar(m) } })

@@ -739,13 +739,19 @@ private fun LedgerSafeTodayHead(
         val compact = safeCardCompact(maxWidth.value, LocalDensity.current.fontScale)
         if (state.kind == SafeTodayCardKind.READY && compact) {
             Column(Modifier.fillMaxWidth()) {
-                Cap("Safe today", color = L.text)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cap("Safe today", color = L.text)
+                    InfoTip(BudgetCopy.SAFE_TODAY_INFO, BudgetCopy.safeTodayInfoPoints)
+                }
                 Spacer(Modifier.height(2.dp))
                 ModeSwitch(adjusted, onModeChange, compact = true)
             }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Cap("Safe today", color = L.text)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cap("Safe today", color = L.text)
+                    InfoTip(BudgetCopy.SAFE_TODAY_INFO, BudgetCopy.safeTodayInfoPoints)
+                }
                 if (state.kind == SafeTodayCardKind.READY) {
                     Spacer(Modifier.weight(1f))
                     ModeSwitch(adjusted, onModeChange, compact = true)
@@ -767,13 +773,13 @@ private fun LedgerSafeTodayHead(
         SafeTodayCardKind.NO_HEADS -> {
             Spacer(Modifier.height(6.dp))
             Text(
-                "Pick the heads you spend on daily",
+                "Choose heads for Safe today",
                 color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)
                     .padding(vertical = 6.dp)
             )
             Text(
-                "Turn on Count in Safe today in Budgets.",
+                "Open Budgets → Day to turn Limit heads on or off.",
                 color = L.muted, fontSize = 12.sp
             )
         }
@@ -807,19 +813,19 @@ private fun LedgerSafeTodayHead(
             }
             Spacer(Modifier.height(2.dp))
             val explained = if (adjusted) {
-                "${rupeesPaise(safe.basisPaise(true))} left ÷ ${safe.daysLeft} days"
+                "${rupeesPaise(safe.basisPaise(true))} left in heads ÷ ${safe.daysLeft} days"
             } else {
-                "${rupeesPaise(safe.budgetPaise)} budget ÷ ${safe.daysInMonth} days"
+                "${rupeesPaise(safe.basisPaise(false))} limits ÷ ${safe.daysInMonth} days"
             }
             Text(
                 explained,
                 color = L.muted, fontSize = 11.5.sp, maxLines = 1,
                 style = TextStyle(fontFeatureSettings = "tnum")
             )
-            if (state.everydayZero) {
+            if (state.headsZero) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Nothing left after Bills",
+                    BudgetCopy.NOTHING_LEFT_IN_HEADS,
                     color = L.muted, fontSize = 11.sp, maxLines = 1
                 )
             }
@@ -910,7 +916,7 @@ fun SwitchInfoRow(label: String, info: String, checked: Boolean, onChange: (Bool
 }
 
 @Composable
-private fun appSwitchColors() = SwitchDefaults.colors(
+fun appSwitchColors() = SwitchDefaults.colors(
     checkedTrackColor = L.accent, checkedThumbColor = L.onAccent, checkedBorderColor = Color.Transparent,
     uncheckedTrackColor = L.border, uncheckedThumbColor = L.muted, uncheckedBorderColor = Color.Transparent
 )
