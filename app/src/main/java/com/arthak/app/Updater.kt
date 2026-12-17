@@ -103,20 +103,37 @@ object Updater {
         else UpdateInfo(tag, o.optString("body"), url, size, o.optBoolean("prerelease", false))
     }
 
-    private fun readJsonBody(url: String): String {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = 10_000; conn.readTimeout = 15_000
-            conn.instanceFollowRedirects = false   // never follow redirects off api.github.com
-            conn.setRequestProperty("Accept", "application/vnd.github+json")
-            conn.setRequestProperty("User-Agent", "Arthak")
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-                throw IllegalStateException("GitHub answered ${conn.responseCode}. Is the repository public and does it have a release?")
+    /** GitHub answers a renamed repository with a 301 to its numeric id; follow only safe API hops. */
+    private fun isTrustedApiUrl(u: String): Boolean = runCatching {
+        val uri = URI(u)
+        uri.scheme == "https" && uri.userInfo == null && uri.host?.lowercase() == "api.github.com"
+    }.getOrDefault(false)
+
+    private fun readJsonBody(initialUrl: String): String {
+        var currentUrl = initialUrl
+        repeat(MAX_REDIRECTS + 1) {
+            if (!isTrustedApiUrl(currentUrl)) throw SecurityException("Update source is not a trusted GitHub API host.")
+            val conn = URL(currentUrl).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 10_000; conn.readTimeout = 15_000
+                conn.instanceFollowRedirects = false   // follow only validated api.github.com hops
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", "Arthak")
+                val code = conn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location")
+                    if (loc.isNullOrBlank()) throw IllegalStateException("GitHub API redirect missing Location header.")
+                    currentUrl = URI(currentUrl).resolve(loc).toString()
+                } else if (code == HttpURLConnection.HTTP_OK) {
+                    return conn.inputStream.use { readTextBounded(it, MAX_API_BYTES) }
+                } else {
+                    throw IllegalStateException("GitHub answered $code. Is the repository public and does it have a release?")
+                }
+            } finally {
+                conn.disconnect()
             }
-            return conn.inputStream.use { readTextBounded(it, MAX_API_BYTES) }
-        } finally {
-            conn.disconnect()
         }
+        throw IllegalStateException("Too many redirects while checking for updates.")
     }
 
     /** Developer channel sees tagged dev builds and stable releases, ordered by version not publish time. */
