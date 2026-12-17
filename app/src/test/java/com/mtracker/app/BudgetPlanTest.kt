@@ -112,58 +112,34 @@ class BudgetPlanTest {
     @Test
     fun countInSafeTodayChangesTheSafeTodayNumber() {
         val heads = listOf(planned("Food", 5_000.0), planned("Rent", 1_500.0), planned("Gym", 900.0))
-        val allCounted = safeToday(30_000.0, heads, emptySet(), emptyMap(), emptyMap(), 30, 10)
+        val before = mapOf("Food" to 4_000.0)
+        val allCounted = safeToday(30_000.0, heads, emptySet(), before, emptyMap(), 30, 10)
         assertEquals(listOf("Food", "Rent", "Gym"), allCounted.countedHeads)
-        assertEquals(0L, allCounted.uncountedLimitsPaise)
         assertEquals(toPaise(30_000.0), allCounted.everydayPaise)
         assertEquals(toPaise(1_000.0), allCounted.perDayPaise(false))
+        assertEquals(123_809L, allCounted.perDayPaise(true))
+        assertEquals(100_000L, allCounted.plannedPaise)
 
         val foodNotCounted = safeToday(
-            30_000.0, heads, setOf("Food"), emptyMap(), emptyMap(), 30, 10
+            30_000.0, heads, setOf("Food"), before, emptyMap(), 30, 10
         )
         assertEquals(listOf("Rent", "Gym"), foodNotCounted.countedHeads)
-        assertEquals(toPaise(5_000.0), foodNotCounted.uncountedLimitsPaise)
-        assertEquals(toPaise(25_000.0), foodNotCounted.everydayPaise)
+        // Uncounted heads no longer reserve a limit; their spend is simply ignored.
+        assertEquals(toPaise(30_000.0), foodNotCounted.everydayPaise)
+        assertEquals(100_000L, foodNotCounted.plannedPaise)
+        assertEquals(142_857L, foodNotCounted.perDayPaise(true))
 
         val fromPrefs = FakeSharedPreferences()
         val prefs = AppPrefs(fromPrefs)
         prefs.setMonthlyOnlyHead("Food", monthlyOnlyValueFor(countInSafeToday = false))
         val reloaded = AppPrefs(fromPrefs).monthlyOnlyHeads.value
-        val safe = safeToday(30_000.0, heads, reloaded, emptyMap(), emptyMap(), 30, 10)
+        val safe = safeToday(30_000.0, heads, reloaded, before, emptyMap(), 30, 10)
         assertEquals(listOf("Rent", "Gym"), safe.countedHeads)
         assertEquals(listOf("Food"), notCountedHeadNames(heads, reloaded))
     }
 
     @Test
-    fun dailyCapRoundTripsThroughTheBudgetsList() {
-        val none = emptyList<Budget>()
-        assertTrue(withDailyCap(none, "Food", 0.0).isEmpty())
-        assertEquals(emptyList<Budget>(), withDailyCap(none, "Food", -5.0))
-
-        val set = withDailyCap(none, "Food", 500.0)
-        assertEquals(listOf(Budget("D|Food", 500.0)), set)
-        assertEquals(mapOf("Food" to 500.0), dailyCapsByHead(set))
-
-        val replaced = withDailyCap(set, "Food", 450.0)
-        assertEquals(1, replaced.size)
-        assertEquals(mapOf("Food" to 450.0), dailyCapsByHead(replaced))
-
-        val cleared = withDailyCap(replaced, "Food", 0.0)
-        assertTrue(cleared.isEmpty())
-
-        val mixed = listOf(
-            Budget(OVERALL, 30_000.0),
-            Budget("D|Food", 500.0),
-            Budget("D|Rent", 100.0),
-            Budget(DAY_OVERALL, 999.0),
-            Budget("D|Gym", 0.0)
-        )
-        assertEquals(mapOf("Food" to 500.0, "Rent" to 100.0), dailyCapsByHead(mixed))
-        assertEquals("D|Food", dailyCapBudgetName("Food"))
-    }
-
-    @Test
-    fun countedHeadRowsShowSpentOfCapAndTheBar() {
+    fun countedHeadRowsShowTodaySpendWithoutPerHeadCaps() {
         val heads = listOf(
             planned("Food", 5_000.0),
             planned("Rent", 1_500.0),
@@ -179,26 +155,11 @@ class BudgetPlanTest {
             "EMI" to 8_000.0,
             "Fun" to 400.0
         )
-        val caps = mapOf("Food" to 500.0, "Rent" to 100.0)
-        val rows = dayCountedRows(heads, monthlyOnly, today, caps)
+        val rows = dayCountedRows(heads, monthlyOnly, today)
 
         assertEquals(listOf("Food", "Rent"), rows.map { it.name })
-        val food = rows[0]
-        assertTrue(food.hasCap)
-        assertEquals("₹300/500", food.spentOfCapText)
-        approx(0.6f, food.barFraction)
-        assertFalse(food.over)
-
-        val rent = rows[1]
-        assertTrue(rent.hasCap)
-        assertTrue(rent.over)
-        assertEquals("₹120/100", rent.spentOfCapText)
-        assertEquals(1f, rent.barFraction)
-
-        val noCaps = dayCountedRows(heads, monthlyOnly, today, emptyMap())
-        assertEquals(listOf("Food", "Rent"), noCaps.map { it.name })
-        assertFalse(noCaps[0].hasCap)
-        assertEquals("", noCaps[0].spentOfCapText)
+        assertEquals(toPaise(300.0), rows[0].todayPaise)
+        assertEquals(toPaise(120.0), rows[1].todayPaise)
 
         // Not counted only lists Limits the user chose not to count, never Bills or Everything else.
         assertEquals(listOf("Gym"), notCountedHeadNames(heads, setOf("Gym", "EMI", "Fun", "Missing")))
@@ -274,7 +235,7 @@ class BudgetPlanTest {
     @Test
     fun budgetCopyPassesTheWordingLint() {
         val all = BudgetCopy.allStrings.joinToString(" \n ").lowercase()
-        listOf("pool", "allocation", "exceed", "commitment").forEach { banned ->
+        listOf("pool", "allocation", "exceed", "commitment", "daily cap").forEach { banned ->
             assertFalse(all.contains(banned), "Budget copy still contains '$banned'")
         }
         listOf(

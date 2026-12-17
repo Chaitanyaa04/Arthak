@@ -231,7 +231,7 @@ data class ChangeHistory(
 
 /**
  * Billing-cycle rules for one credit card, versioned by `effectiveFrom` (local start-of-day).
- * A change never rewrites a statement that has already closed.
+ * The latest saved rule owns every statement cutoff, so a change recalculates recent and open cycles.
  */
 @Entity(tableName = "card_cycle_settings", primaryKeys = ["accountId", "effectiveFrom"])
 data class CardCycleSetting(

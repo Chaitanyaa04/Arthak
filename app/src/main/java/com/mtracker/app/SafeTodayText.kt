@@ -134,8 +134,7 @@ fun safeTodayCardState(safe: SafeToday, adjusted: Boolean): SafeTodayCardState =
 data class SafeTodayHow(
     val budgetText: String,
     val billsText: String,
-    val uncountedLimitsText: String,
-    val everydayText: String,
+    val afterBillsText: String,
     val plannedDivisionText: String,
     val plannedPerDayText: String,
     val plannedSpentTodayText: String,
@@ -158,9 +157,8 @@ fun safeTodayHow(safe: SafeToday): SafeTodayHow {
     return SafeTodayHow(
         budgetText = rupeesPaise(safe.budgetPaise),
         billsText = signedRupeesPaise(-safe.committedPaise),
-        uncountedLimitsText = signedRupeesPaise(-safe.uncountedLimitsPaise),
-        everydayText = rupeesPaise(safe.everydayPaise),
-        plannedDivisionText = "${rupeesPaise(safe.everydayPaise)} ÷ ${days}d",
+        afterBillsText = rupeesPaise(safe.everydayPaise),
+        plannedDivisionText = "${rupeesPaise(safe.budgetPaise)} ÷ ${days}d",
         plannedPerDayText = rupeesPaise(safe.perDayPaise(false)),
         plannedSpentTodayText = signedRupeesPaise(-safe.spentTodayPaise),
         plannedLeftText = leftTodayText(plannedLeft),

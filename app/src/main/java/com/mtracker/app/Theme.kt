@@ -702,8 +702,8 @@ fun ModeSwitch(
 }
 
 /**
- * Home TODAY: Balance stays the top card and the shared Safe today card follows when the
- * daily guide is on.
+ * Home TODAY: one card with Balance as the primary head and Safe today as its secondary head
+ * when the daily guide is on. The Safe today line explains itself without a separate sheet.
  */
 @Composable
 fun HomeBudgetCard(
@@ -714,21 +714,122 @@ fun HomeBudgetCard(
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(20.dp)
-    Column(modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().clip(shape).background(L.surface)
-                .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(16.dp)
-        ) {
-            BalanceBlock(net, moneyIn, moneyOut, parens)
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(L.surface)
+            .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(16.dp)
+    ) {
+        BalanceBlock(net, moneyIn, moneyOut, parens)
+        if (!showBudget) return@Column
+        Spacer(Modifier.height(12.dp))
+        Hairline()
+        Spacer(Modifier.height(12.dp))
+        LedgerSafeTodayHead(safe, adjusted, onModeChange, onOpenBudgets)
+    }
+}
+
+@Composable
+private fun LedgerSafeTodayHead(
+    safe: SafeToday,
+    adjusted: Boolean,
+    onModeChange: (Boolean) -> Unit,
+    onOpenBudgets: () -> Unit
+) {
+    val state = remember(safe, adjusted) { safeTodayCardState(safe, adjusted) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = safeCardCompact(maxWidth.value, LocalDensity.current.fontScale)
+        if (state.kind == SafeTodayCardKind.READY && compact) {
+            Column(Modifier.fillMaxWidth()) {
+                Cap("Safe today", color = L.text)
+                Spacer(Modifier.height(2.dp))
+                ModeSwitch(adjusted, onModeChange, compact = true)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Cap("Safe today", color = L.text)
+                if (state.kind == SafeTodayCardKind.READY) {
+                    Spacer(Modifier.weight(1f))
+                    ModeSwitch(adjusted, onModeChange, compact = true)
+                }
+            }
         }
-        if (showBudget) {
-            Spacer(Modifier.height(10.dp))
-            SafeTodayCard(
-                safe = safe,
-                adjusted = adjusted,
-                onModeChange = onModeChange,
-                onSetBudget = onOpenBudgets,
-                onPickHeads = onOpenBudgets
+    }
+    when (state.kind) {
+        SafeTodayCardKind.NO_BUDGET -> {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Set your monthly budget",
+                color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)
+                    .padding(vertical = 6.dp)
+            )
+            Text("One number for the month.", color = L.muted, fontSize = 12.sp)
+        }
+        SafeTodayCardKind.NO_HEADS -> {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Pick the heads you spend on daily",
+                color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets)
+                    .padding(vertical = 6.dp)
+            )
+            Text(
+                "Turn on Count in Safe today in Budgets.",
+                color = L.muted, fontSize = 12.sp
+            )
+        }
+        SafeTodayCardKind.READY -> {
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Text(
+                    state.amountText,
+                    color = if (state.over) L.warn else L.text,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Light,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "/day",
+                    color = L.muted, fontSize = 12.sp, maxLines = 1,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    state.leftText,
+                    color = if (state.over) L.warn else L.muted,
+                    fontSize = 12.sp, maxLines = 1,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            val explained = if (adjusted) {
+                "${rupeesPaise(safe.basisPaise(true))} left ÷ ${safe.daysLeft} days"
+            } else {
+                "${rupeesPaise(safe.budgetPaise)} budget ÷ ${safe.daysInMonth} days"
+            }
+            Text(
+                explained,
+                color = L.muted, fontSize = 11.5.sp, maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum")
+            )
+            if (state.everydayZero) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Nothing left after Bills",
+                    color = L.muted, fontSize = 11.sp, maxLines = 1
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            ThinProgress(
+                value = state.barFraction.toDouble(),
+                max = 1.0,
+                height = 5.dp,
+                fill = if (state.over) L.warn else L.accent,
+                track = L.border.copy(alpha = 0.45f)
             )
         }
     }

@@ -42,7 +42,8 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToLong
 
 /**
- * The one Safe today card shared by Home and the Budget Day tab.
+ * The Safe today card for the Budget Day tab. Home draws its own compact Safe today head
+ * inside the single Balance card.
  *
  * Card motion is deliberately small: the daily number counts over 400 ms ease-out and the
  * mode details crossfade over 150 ms. Nothing else moves.
@@ -167,7 +168,7 @@ fun SafeTodayCard(
                                 if (detail.everydayZero) {
                                     Spacer(Modifier.height(2.dp))
                                     Text(
-                                        "Everyday budget used up",
+                                        "Nothing left after Bills",
                                         color = L.muted, fontSize = 11.sp, maxLines = 2
                                     )
                                 }
@@ -239,23 +240,23 @@ private fun SafeTodayHowSheet(
     AppSheet(onDismiss = onDismiss, heightFraction = 0.88f) {
         SheetHeader(
             "How Safe today works",
-            "One budget, Bills first, then daily limits",
+            "Planned spreads the monthly budget. Adjusted spreads what is left after Bills and spending.",
             onDismiss
         )
-        SheetSection("Everyday budget") {
+        SheetSection("Monthly budget") {
             HowRow("Monthly budget", how.budgetText)
             HowRow("Minus Bills", how.billsText)
-            HowRow("Minus Limits on uncounted heads", how.uncountedLimitsText)
-            HowRow("Everyday budget", how.everydayText, strong = true)
+            HowRow("After Bills", how.afterBillsText, strong = true)
         }
-        SheetSection("Planned · spreads evenly across the month") {
+        SheetSection("Planned · monthly budget over the month") {
             HowRow("Planned division", "${how.plannedDivisionText} = ${how.plannedPerDayText}/day")
             HowRow("Spent today", how.plannedSpentTodayText)
             HowRow("Left today", how.plannedLeftText, strong = true)
         }
-        SheetSection("Adjusted · spreads what is left over days left") {
+        SheetSection("Adjusted · what is left over days left") {
+            HowRow("After Bills", how.afterBillsText)
             HowRow("Spent before today", how.spentBeforeText)
-            HowRow(restLabel, how.leftForRestText)
+            HowRow(restLabel, how.leftForRestText, strong = true)
             HowRow("Adjusted division", "${how.adjustedDivisionText} = ${how.adjustedPerDayText}/day")
             HowRow("Spent today", how.adjustedSpentTodayText)
             HowRow("Left today", how.adjustedLeftText, strong = true)
@@ -275,8 +276,7 @@ private fun SafeTodayHowSheet(
                 )
             }
             Text(
-                "Only counted heads count toward Safe today. Limits on uncounted heads " +
-                    "come out of the everyday budget first.",
+                "Only counted heads reduce Adjusted. Bills come out first.",
                 color = L.muted, fontSize = 11.sp
             )
         }

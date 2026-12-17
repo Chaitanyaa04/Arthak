@@ -35,7 +35,7 @@ import kotlin.math.max
 /**
  * Budgets: a calm Day / Month pair. Month is the default and splits one monthly budget into
  * Bills, Limits and Everything else; Day shares the Safe today card with Home and lists the
- * heads counted today with their optional daily caps.
+ * heads counted today.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -64,7 +64,6 @@ private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val reviewed by vm.prefs.budgetReviewed.collectAsState()
     val nudges by vm.prefs.budgetNudges.collectAsState()
     val openWarningMonth by vm.prefs.openWarningMonth.collectAsState()
-    val adjusted by vm.prefs.adjustedDaily.collectAsState()
     val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
     val accs by vm.accounts.collectAsState()
     val peopleNames by vm.peopleNames.collectAsState()
@@ -78,9 +77,6 @@ private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val heads = remember(categories, budgets) { budgetHeads(categories, budgets) }
     val summary = remember(budget, heads, commitments, txns, month, now) {
         budgetSummary(budget, heads, commitments, txns, now)
-    }
-    val safe = remember(budget, heads, monthlyOnly, txns, now) {
-        safeTodaySummary(budget, heads, monthlyOnly, txns, now)
     }
     val split = remember(summary.budget, summary.committedTotal, summary.plannedTotal) {
         monthSplit(summary.budget, summary.committedTotal, summary.plannedTotal)
@@ -105,16 +101,6 @@ private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     var drillHead by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(modifier.fillMaxSize()) {
-        item(key = "safe-today") {
-            SafeTodayCard(
-                safe = safe,
-                adjusted = adjusted,
-                onModeChange = { vm.prefs.setAdjustedDaily(it) },
-                onSetBudget = { budgetPrefill = null; editingBudget = true },
-                onPickHeads = { pickingHead = true },
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            )
-        }
         item(key = "hero") {
             BudgetMonthHero(
                 summary = summary,
@@ -307,7 +293,6 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
         safeTodaySummary(budget, heads, monthlyOnly, txns, now)
     }
     val previous = remember(txns, heads, now) { previousMonthSpendByHead(txns, heads, now) }
-    val caps = remember(budgets) { dailyCapsByHead(budgets) }
     val zone = java.time.ZoneId.systemDefault()
     val todayStart = remember(now) { now.atStartOfDay(zone).toInstant().toEpochMilli() }
     val tomorrowStart = remember(now) {
@@ -316,15 +301,14 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val todayByHead = remember(txns, heads, monthlyOnly, todayStart, tomorrowStart) {
         safeTodaySpendByHead(txns, todayStart, tomorrowStart, heads, monthlyOnly)
     }
-    val rows = remember(heads, monthlyOnly, todayByHead, caps) {
-        dayCountedRows(heads, monthlyOnly, todayByHead, caps)
+    val rows = remember(heads, monthlyOnly, todayByHead) {
+        dayCountedRows(heads, monthlyOnly, todayByHead)
     }
     val notCounted = remember(heads, monthlyOnly) { notCountedHeadNames(heads, monthlyOnly) }
 
     var editingHead by remember { mutableStateOf<HeadEdit?>(null) }
     var pickingHead by remember { mutableStateOf(false) }
     var editingBudget by remember { mutableStateOf(false) }
-    var capHead by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(modifier.fillMaxSize()) {
         item(key = "safe-today") {
@@ -338,13 +322,11 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
             )
         }
         item(key = "day-heading") {
-            Column(
-                Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp)
-            ) {
-                Cap(BudgetCopy.TODAY_COUNTED_HEADS, color = L.muted)
-                Spacer(Modifier.height(2.dp))
-                Text(BudgetCopy.TAP_DAILY_CAP_HINT, color = L.muted, fontSize = 11.sp)
-            }
+            Cap(
+                BudgetCopy.TODAY_COUNTED_HEADS,
+                Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 6.dp),
+                color = L.muted
+            )
         }
         if (rows.isEmpty()) {
             item(key = "day-empty") {
@@ -355,7 +337,7 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
         } else {
             items(rows, key = { "dr-${it.name}" }) { row ->
-                CountedHeadRow(row) { capHead = row.name }
+                CountedHeadRow(row)
             }
         }
         if (notCounted.isNotEmpty()) {
@@ -393,9 +375,6 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
         onDismiss = { pickingHead = false }
     )
     if (editingBudget) BudgetAmountSheet(vm, budget, null) { editingBudget = false }
-    capHead?.let { head ->
-        DailyCapSheet(vm, head, caps[head] ?: 0.0) { capHead = null }
-    }
 }
 
 private data class HeadEdit(
@@ -927,65 +906,20 @@ private fun HeadBudgetSheet(
 }
 
 @Composable
-private fun DailyCapSheet(
-    vm: MainViewModel, head: String, current: Double, onDismiss: () -> Unit
-) {
-    var value by remember(head, current) { mutableStateOf(if (current > 0) fmtAmt(current) else "") }
-    AppSheet(onDismiss = onDismiss, heightFraction = 0.52f) {
-        SheetHeader("${BudgetCopy.DAILY_CAP} · $head", BudgetCopy.DAILY_CAP_HELP, onDismiss)
-        SheetSection(BudgetCopy.DAILY_CAP, null) {
-            Field(
-                BudgetCopy.AMOUNT_PER_DAY_LABEL, value, { value = cleanAmount(it) },
-                kb = KeyboardType.Decimal
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MonoButton(BudgetCopy.CLEAR, {
-                vm.setBudget(dailyCapBudgetName(head), 0.0)
-                onDismiss()
-            }, Modifier.weight(1f).heightIn(min = 48.dp), filled = false)
-            MonoButton(BudgetCopy.SAVE, {
-                vm.setBudget(dailyCapBudgetName(head), value.toDoubleOrNull() ?: 0.0)
-                onDismiss()
-            }, Modifier.weight(1f).heightIn(min = 48.dp))
-        }
-    }
-}
-
-@Composable
-private fun CountedHeadRow(row: DayCountedRow, onClick: () -> Unit) {
+private fun CountedHeadRow(row: DayCountedRow) {
     Column {
-        Column(
-            Modifier.fillMaxWidth().clickable(onClick = onClick)
-                .padding(horizontal = 24.dp, vertical = 12.dp)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                HeadTile(row.name, 34.dp)
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    row.name, color = L.text, fontSize = 15.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                if (row.hasCap) {
-                    Num(row.spentOfCapText, size = 13.sp, color = if (row.over) L.warn else L.text)
-                } else {
-                    Num(rupeesPaise(row.todayPaise), size = 14.sp)
-                }
-            }
-            if (row.hasCap) {
-                Spacer(Modifier.height(8.dp))
-                ThinProgress(
-                    row.todayPaise.toDouble(),
-                    (row.capPaise ?: 1L).toDouble().coerceAtLeast(0.0001),
-                    height = 4.dp,
-                    fill = if (row.over) L.warn else L.accent,
-                    track = L.border.copy(alpha = 0.45f)
-                )
-            } else {
-                Spacer(Modifier.height(2.dp))
-                Text(BudgetCopy.NO_DAILY_CAP_HINT, color = L.muted, fontSize = 11.sp)
-            }
+            HeadTile(row.name, 34.dp)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                row.name, color = L.text, fontSize = 15.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Num(rupeesPaise(row.todayPaise), size = 14.sp)
         }
         Hairline()
     }

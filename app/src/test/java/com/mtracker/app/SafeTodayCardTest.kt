@@ -55,7 +55,7 @@ class SafeTodayCardTest {
         )
         val zeroState = safeTodayCardState(zeroEveryday, false)
         assertEquals(SafeTodayCardKind.READY, zeroState.kind)
-        assertEquals("₹0", zeroState.amountText)
+        assertEquals("₹333.33", zeroState.amountText)
         assertTrue(zeroState.everydayZero)
     }
 
@@ -76,19 +76,19 @@ class SafeTodayCardTest {
         )
         val planned = safeTodayCardState(s, false)
         assertEquals("Food", s.countedHeads.single())
-        assertEquals("₹8,500", rupeesPaise(s.everydayPaise))
-        assertEquals("₹283.33", planned.amountText)
-        assertEquals("₹8,500 ÷ 30d", planned.formulaMath)
-        assertEquals("₹8,500 ÷ 30d · How?", planned.formulaLabel)
-        // ₹283.33 - ₹300 = ₹16.67 over.
-        assertEquals("₹16.67 over", planned.leftText)
-        assertTrue(planned.over)
-        assertEquals(1f, planned.barFraction)
+        assertEquals("₹12,000", rupeesPaise(s.everydayPaise))
+        assertEquals("₹666.66", planned.amountText)
+        assertEquals("₹20,000 ÷ 30d", planned.formulaMath)
+        assertEquals("₹20,000 ÷ 30d · How?", planned.formulaLabel)
+        // ₹666.66 - ₹300 = ₹366.66 left.
+        assertEquals("₹366.66 left", planned.leftText)
+        assertFalse(planned.over)
+        assertEquals(0.45f, planned.barFraction, 0.001f)
 
         val adjusted = safeTodayCardState(s, true)
-        assertEquals("₹590.90", adjusted.amountText)
-        assertEquals("₹6,500 ÷ 11d", adjusted.formulaMath)
-        assertEquals("₹290.90 left", adjusted.leftText)
+        assertEquals("₹909.09", adjusted.amountText)
+        assertEquals("₹10,000 ÷ 11d", adjusted.formulaMath)
+        assertEquals("₹609.09 left", adjusted.leftText)
         assertFalse(adjusted.over)
     }
 
@@ -143,10 +143,9 @@ class SafeTodayCardTest {
 
         assertEquals("₹20,000", how.budgetText)
         assertEquals("−₹8,000", how.billsText)
-        assertEquals("−₹3,500", how.uncountedLimitsText)
-        assertEquals("₹8,500", how.everydayText)
+        assertEquals("₹12,000", how.afterBillsText)
         assertEquals("−₹2,000", how.spentBeforeText)
-        assertEquals("₹6,500", how.leftForRestText)
+        assertEquals("₹10,000", how.leftForRestText)
         assertEquals("−₹300", how.plannedSpentTodayText)
         assertEquals("−₹300", how.adjustedSpentTodayText)
         assertEquals("Food", how.countedHeadsText)

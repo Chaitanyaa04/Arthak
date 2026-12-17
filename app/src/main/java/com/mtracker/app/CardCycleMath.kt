@@ -108,26 +108,6 @@ object CardCycleMath {
         return month.atDay(day)
     }
 
-    /**
-     * Which saved rule owns a cut-off date. A cut-off dated on the change day has already
-     * happened when the app saves the change, so the old rule keeps it. The new rule starts
-     * with the first cut-off strictly after its effective day. This is what makes a change
-     * forward-only: a past close is never moved or removed.
-     */
-    private fun settingIndexForDate(
-        settings: List<CardCycleSetting>,
-        date: LocalDate,
-        zone: ZoneId
-    ): Int {
-        var index = 0
-        while (index + 1 < settings.size &&
-            dateOf(settings[index + 1].effectiveFrom, zone).isBefore(date)
-        ) {
-            index++
-        }
-        return index
-    }
-
     private fun dueFor(close: LocalDate, setting: CardCycleSetting): LocalDate =
         if (setting.dueRule == DAY_OF_MONTH) {
             val day = setting.dueValue.coerceIn(1, 31)
@@ -219,34 +199,26 @@ object CardCycleMath {
             )
         }
 
+        // The latest saved rule owns every cut-off, not just future ones. Changing the statement
+        // day therefore recalculates the recent and open cycles too: spend after the new cut-off
+        // moves out of the old closed statement into the current cycle.
+        val active = own.last()
         val earliest = flows.minOfOrNull { it.first.date }
         var previousCloseDate: LocalDate? = null
-        if (earliest != null && own.isNotEmpty()) {
+        if (earliest != null) {
             // Start one month early so the open cycle always has a real previous boundary even
             // when the first transaction is in the current month.
             var month = YearMonth.from(dateOf(earliest, zone)).minusMonths(1)
             val lastMonth = YearMonth.from(today)
             var generated = 0
             while (!month.isAfter(lastMonth) && generated++ < MAX_CYCLES) {
-                // A change month can legitimately contain the old close and the new rule's
-                // first close. Each candidate is accepted only by the rule that owns its date.
-                val candidates = own.mapIndexedNotNull { index, setting ->
-                    val close = closeFor(month, setting)
-                    if (settingIndexForDate(own, close, zone) == index) close to index else null
-                }.toMap()
-                val closes = candidates.keys.sorted()
-                val multiClose = closes.size > 1
-                for (close in closes) {
-                    if (close.isAfter(today)) break
-                    val setting = own[candidates.getValue(close)]
+                val close = closeFor(month, active)
+                if (!close.isAfter(today)) {
                     val prev = previousCloseDate
                     val net = r2(-flows.filter { (prev == null || it.third.isAfter(prev)) && !it.third.isAfter(close) }
                         .sumOf { it.second })
                     if (abs(net) > EPS) {
-                        val due = dueFor(close, setting)
-                        val label = if (multiClose)
-                            "${close.dayOfMonth} ${close.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH))} statement"
-                        else labelFor(close, today)
+                        val due = dueFor(close, active)
                         buckets += Bucket(
                             prev?.plusDays(1)?.let { millis(it, zone) } ?: 0L,
                             millis(close, zone),
@@ -254,9 +226,9 @@ object CardCycleMath {
                             net,
                             ownMetas.firstOrNull { it.periodEnd == millis(close, zone) }?.minimumDue,
                             false,
-                            label,
-                            setting.notifyEnabled,
-                            setting.notifyDaysBefore.coerceIn(0, 60)
+                            labelFor(close, today),
+                            active.notifyEnabled,
+                            active.notifyDaysBefore.coerceIn(0, 60)
                         )
                     }
                     previousCloseDate = close

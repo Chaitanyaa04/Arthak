@@ -69,15 +69,9 @@ object BudgetCopy {
     const val TODAY_COUNTED_HEADS = "Today · Counted heads"
     const val NOT_COUNTED = "Not counted"
     const val NO_COUNTED_HEADS = "Turn on Count in Safe today for a Limit."
-    const val NO_DAILY_CAP_HINT = "Tap to set a daily cap"
     const val LIMIT_USED = "This limit is used."
     const val MOST_LIMIT_USED = "Most of this limit is used."
     const val GOT_IT = "Got it"
-    const val DAILY_CAP = "Daily cap"
-    const val DAILY_CAP_HELP = "A steady ceiling just for this head. It does not change the monthly limit."
-    const val AMOUNT_PER_DAY_LABEL = "Amount per day (INR)"
-    const val TAP_DAILY_CAP_HINT = "Tap a head to set or clear its daily cap."
-    const val TODAY_SUFFIX = " today"
 
     const val THIS_MONTH = "This month"
     const val SPENT = "Spent"
@@ -107,16 +101,15 @@ object BudgetCopy {
         BUDGET, BUDGET_EXCLUDED, EXCLUDE_FROM_BUDGET, CLEAR, SAVE, CLEAR_HELPS,
         COUNT_IN_SAFE_TODAY, COUNT_HELP,
         OVER_BUDGET_PREFIX, OVER_BUDGET_SUFFIX, RAISE_BUDGET_PREFIX, LOWER_A_LIMIT,
-        TODAY_COUNTED_HEADS, NOT_COUNTED, NO_COUNTED_HEADS, NO_DAILY_CAP_HINT,
-        LIMIT_USED, MOST_LIMIT_USED, GOT_IT, DAILY_CAP, DAILY_CAP_HELP,
+        TODAY_COUNTED_HEADS, NOT_COUNTED, NO_COUNTED_HEADS,
+        LIMIT_USED, MOST_LIMIT_USED, GOT_IT,
         THIS_MONTH, SPENT, EVERYTHING_ELSE_THIS_MONTH, NO_ENTRIES_PREFIX, EDIT_HEAD,
         LAST_MONTH_PREFIX, USE_PREFIX, PAID, TO_GO, SPENT_SUFFIX, LEFT_SUFFIX, OVER_SUFFIX,
         BILL, LIMIT
     )
 
     val dayTabStrings: List<String> = listOf(
-        SAFE_TODAY, TODAY_COUNTED_HEADS, NOT_COUNTED, NO_COUNTED_HEADS, NO_DAILY_CAP_HINT,
-        DAILY_CAP, DAILY_CAP_HELP, AMOUNT_PER_DAY_LABEL, TAP_DAILY_CAP_HINT, TODAY_SUFFIX,
+        SAFE_TODAY, TODAY_COUNTED_HEADS, NOT_COUNTED, NO_COUNTED_HEADS,
         CLEAR, SAVE, COUNT_IN_SAFE_TODAY, COUNT_HELP
     )
 
@@ -207,24 +200,14 @@ fun monthSplit(budget: Double, committed: Double, planned: Double): MonthSplit {
 
 data class DayCountedRow(
     val name: String,
-    val todayPaise: Long,
-    val capPaise: Long?
-) {
-    val hasCap: Boolean get() = capPaise != null && capPaise > 0L
-    val over: Boolean get() = hasCap && todayPaise > (capPaise ?: 0L)
-    val spentOfCapText: String get() = if (hasCap) spentOfTotalPaise(todayPaise, capPaise!!) else ""
-    val barFraction: Float
-        get() = if (hasCap && capPaise!! > 0L) {
-            (todayPaise.toDouble() / capPaise.toDouble()).coerceIn(0.0, 1.0).toFloat()
-        } else 0f
-}
+    val todayPaise: Long
+)
 
-/** Today's spend for counted heads, with any D| daily cap, ordered by today's spend. */
+/** Today's spend for counted heads, ordered by today's spend. */
 fun dayCountedRows(
     heads: List<MonthHead>,
     monthlyOnly: Set<String>,
-    todayByHead: Map<String, Double>,
-    dailyCaps: Map<String, Double>
+    todayByHead: Map<String, Double>
 ): List<DayCountedRow> {
     val counted = countedSafeHeads(heads, monthlyOnly).map { it.name }.toSet()
     return heads.asSequence()
@@ -232,8 +215,7 @@ fun dayCountedRows(
         .map { h ->
             DayCountedRow(
                 name = h.name,
-                todayPaise = toPaise(todayByHead[h.name] ?: 0.0),
-                capPaise = dailyCaps[h.name]?.let { toPaise(it) }?.takeIf { it > 0L }
+                todayPaise = toPaise(todayByHead[h.name] ?: 0.0)
             )
         }
         .sortedWith(compareByDescending<DayCountedRow> { it.todayPaise }.thenBy { it.name.lowercase() })
@@ -250,23 +232,6 @@ fun notCountedHeadNames(heads: List<MonthHead>, monthlyOnly: Set<String>): List<
         .map { it.name }
         .sortedBy { it.lowercase() }
         .toList()
-
-fun dailyCapBudgetName(head: String): String = DAY_PREFIX + head
-
-fun dailyCapsByHead(budgets: List<Budget>): Map<String, Double> =
-    budgets.asSequence()
-        .filter {
-            it.name.startsWith(DAY_PREFIX) && it.name != DAY_PREFIX + OVERALL &&
-                it.amount > 0.0
-        }
-        .associate { it.name.removePrefix(DAY_PREFIX) to it.amount }
-
-fun withDailyCap(budgets: List<Budget>, head: String, amount: Double): List<Budget> {
-    val key = dailyCapBudgetName(head)
-    val rest = budgets.filterNot { it.name == key }
-    val clean = round2(amount.coerceAtLeast(0.0))
-    return if (clean <= 0.0) rest else rest + Budget(key, clean)
-}
 
 fun roleDisplayName(role: String): String = when (role) {
     BudgetRole.COMMITTED -> BudgetCopy.BILLS

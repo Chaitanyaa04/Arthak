@@ -8,33 +8,6 @@ import kotlin.test.assertTrue
 class BudgetMathTest {
     private fun close(expected: Double, actual: Double) = assertEquals(expected, actual, 0.001)
 
-    @Test
-    fun evenShareSplitsTheCapAcrossTheWholeMonth() {
-        close(40.0, BudgetMath.even(1_200.0, 30))
-    }
-
-    @Test
-    fun overspendBeforeTodayLowersEveryRemainingDay() {
-        // 300 cap, 120 already spent, 19 days left incl. today -> 9.47 a day.
-        close(9.4736842105, BudgetMath.adjusted(300.0, 120.0, 19))
-    }
-
-    @Test
-    fun noDaysLeftMeansNoFutureDailyShare() {
-        close(0.0, BudgetMath.adjusted(300.0, 120.0, 0))
-    }
-
-    @Test
-    fun invalidDayCountsNeverDivideByZero() {
-        close(0.0, BudgetMath.even(300.0, 0))
-        close(0.0, BudgetMath.adjusted(300.0, 0.0, -1))
-    }
-
-    @Test
-    fun overspentCapNeverProducesANegativeDailyShare() {
-        close(0.0, BudgetMath.adjusted(300.0, 500.0, 10))
-    }
-
     private fun planned(name: String, amount: Double, excluded: Boolean = false) =
         MonthHead(name = name, role = BudgetRole.PLANNED, amount = amount, excluded = excluded)
 
@@ -55,7 +28,7 @@ class BudgetMathTest {
     ) = safeToday(budget, heads, monthlyOnly, before, today, daysInMonth, dayOfMonth)
 
     @Test
-    fun dayOneWithNoSpendingSplitsTheEverydayBudgetAcrossTheMonth() {
+    fun dayOneWithNoSpendingSplitsTheMonthlyBudgetAcrossTheMonth() {
         val s = safe(30_000.0, listOf(planned("Food", 9_000.0)), dayOfMonth = 1, daysInMonth = 30)
         assertEquals(3_000_000L, s.everydayPaise)
         assertEquals(100_000L, s.plannedPaise) // Rs 1,000.00
@@ -111,7 +84,7 @@ class BudgetMathTest {
     }
 
     @Test
-    fun nothingCountedStillComputesEverydayBudgetButFlagsNoHeads() {
+    fun nothingCountedStillComputesPlannedFromBudgetButFlagsNoHeads() {
         val s = safe(
             30_000.0,
             listOf(open("Fun"), committed("Rent", 6_000.0), planned("Hidden", 2_000.0, excluded = true))
@@ -119,17 +92,18 @@ class BudgetMathTest {
         assertFalse(s.hasCountedHeads)
         assertTrue(s.countedHeads.isEmpty())
         assertEquals(2_400_000L, s.everydayPaise)
-        assertEquals(80_000L, s.plannedPaise)
+        assertEquals(100_000L, s.plannedPaise)
         assertEquals(80_000L, s.adjustedPaise)
     }
 
     @Test
-    fun everydayBudgetIsZeroWhenBillsUseTheWholeBudget() {
+    fun plannedStillComesFromMonthlyBudgetWhenBillsUseTheWholeBudget() {
         val s = safe(5_000.0, listOf(committed("Rent", 5_000.0), planned("Food", 9_000.0)))
         assertEquals(0L, s.everydayPaise)
-        assertEquals(0L, s.plannedPaise)
+        assertEquals(16_666L, s.plannedPaise)
         assertEquals(0L, s.adjustedPaise)
-        assertEquals(0L, s.leftPaise(false))
+        assertEquals(16_666L, s.leftPaise(false))
+        assertEquals(0L, s.leftPaise(true))
     }
 
     @Test
@@ -140,8 +114,10 @@ class BudgetMathTest {
             today = mapOf("Rent" to 10_000.0), dayOfMonth = 1, daysInMonth = 30
         )
         assertEquals(0L, s.spentTodayPaise)
-        assertEquals(100_000L, s.plannedPaise)
-        assertEquals(100_000L, s.leftPaise(false))
+        assertEquals(133_333L, s.plannedPaise)
+        assertEquals(100_000L, s.adjustedPaise)
+        assertEquals(133_333L, s.leftPaise(false))
+        assertEquals(100_000L, s.leftPaise(true))
     }
 
     @Test
@@ -190,17 +166,19 @@ class BudgetMathTest {
     }
 
     @Test
-    fun plannedCapOnUncountedHeadIsDeductedFromEverydayBudget() {
+    fun uncountedHeadSpendIsIgnoredWithoutReducingTheBudgetBase() {
         val s = safe(
             30_000.0,
             listOf(planned("Food", 9_000.0), planned("Insurance", 6_000.0)),
-            monthlyOnly = setOf("Insurance"), dayOfMonth = 1, daysInMonth = 30
+            monthlyOnly = setOf("Insurance"),
+            before = mapOf("Food" to 3_000.0, "Insurance" to 6_000.0),
+            dayOfMonth = 1, daysInMonth = 30
         )
         assertEquals(listOf("Food"), s.countedHeads)
-        assertEquals(600_000L, s.uncountedLimitsPaise)
-        assertEquals(2_400_000L, s.everydayPaise)
-        assertEquals(80_000L, s.plannedPaise)
-        assertEquals(80_000L, s.adjustedPaise)
+        assertEquals(3_000_000L, s.everydayPaise)
+        assertEquals(100_000L, s.plannedPaise)
+        // Only the counted Food spend lowers Adjusted; Insurance is ignored.
+        assertEquals(90_000L, s.adjustedPaise)
     }
 
     @Test
