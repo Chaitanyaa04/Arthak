@@ -898,13 +898,13 @@ fun AddEditTransactionSheet(
                     }
                     if (minimum != null) {
                         Chip(
-                            if (hideBalances) "Minimum due" else "Minimum · ${inrS(minimum)}",
+                            if (hideBalances) "Minimum due" else "Minimum due · ${inrS(minimum)}",
                             amount == fmtAmt(minimum), tall = true
                         ) { amount = fmtAmt(minimum) }
                     }
                     if (total != null && (full == null || abs(total - full) > 0.005)) {
                         Chip(
-                            if (hideBalances) "Total outstanding" else "Total · ${inrS(total)}",
+                            if (hideBalances) "Total outstanding" else "Total outstanding · ${inrS(total)}",
                             amount == fmtAmt(total), tall = true
                         ) { amount = fmtAmt(total) }
                     }

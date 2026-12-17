@@ -63,16 +63,23 @@ object CardCycleMath {
         val previous: Statement?,
         /** Oldest still-unpaid closed statement, i.e. the most urgent due date. */
         val nextDue: Statement?,
-        /** Purchases net of refunds in the cycle that has not closed yet, starting at zero. */
+        /**
+         * Net of the open cycle after payments reach it. It starts at zero the day after a
+         * close and is the card's "current balance", not the whole card debt.
+         */
+        val currentBalance: Double,
+        /** Kept as an alias of [currentBalance] for older call sites. */
         val cycleSpend: Double,
-        /** Current open cycle after pooled payments; can be negative when the card is in credit. */
+        /** Kept as an alias of [currentBalance] for older call sites. */
         val unbilled: Double,
         /** Positive = you owe; negative = the card is in credit. */
         val outstanding: Double,
         val credit: Double,
         val paidTotal: Double,
-        /** Sum of unpaid closed statements (the "Full bill" chip). */
+        /** Signed remaining amount on closed statements/opening balance (the "Full bill"). */
         val closedRemaining: Double,
+        /** Same value as [closedRemaining], named for the settlement line. */
+        val settlementOutstanding: Double,
         val dueInDays: Long?
     )
 
@@ -102,31 +109,23 @@ object CardCycleMath {
     }
 
     /**
-     * The first saved setting also describes history that existed before it was entered.
-     * A later change is forward-only for statements that had already closed: if the old rule
-     * had already passed its close when the change was saved, that boundary stays. But when
-     * the old close was still in the future, a new statement day that has already passed can
-     * still own this month, so changing to the 13th on the 15th closes on the 13th.
+     * Which saved rule owns a cut-off date. A cut-off dated on the change day has already
+     * happened when the app saves the change, so the old rule keeps it. The new rule starts
+     * with the first cut-off strictly after its effective day. This is what makes a change
+     * forward-only: a past close is never moved or removed.
      */
-    private fun settingForMonth(
+    private fun settingIndexForDate(
         settings: List<CardCycleSetting>,
-        month: YearMonth,
+        date: LocalDate,
         zone: ZoneId
-    ): CardCycleSetting? {
-        if (settings.isEmpty()) return null
-        val sorted = settings.sortedBy { it.effectiveFrom }
-        val monthEnd = millis(month.atEndOfMonth(), zone)
-        var index = sorted.indexOfLast { it.effectiveFrom <= monthEnd }.let { if (it < 0) 0 else it }
-        while (index > 0) {
-            val chosen = sorted[index]
-            if (millis(closeFor(month, chosen), zone) >= chosen.effectiveFrom) break
-            val prev = sorted[index - 1]
-            // No bill had closed under the previous rule before this change was saved,
-            // so the new close may own the month even though its date has passed.
-            if (millis(closeFor(month, prev), zone) >= chosen.effectiveFrom) break
-            index--
+    ): Int {
+        var index = 0
+        while (index + 1 < settings.size &&
+            dateOf(settings[index + 1].effectiveFrom, zone).isBefore(date)
+        ) {
+            index++
         }
-        return sorted[index]
+        return index
     }
 
     private fun dueFor(close: LocalDate, setting: CardCycleSetting): LocalDate =
@@ -164,6 +163,8 @@ object CardCycleMath {
         val notifyEnabled: Boolean,
         val notifyDaysBefore: Int,
         var paid: Double = 0.0,
+        /** For a positive bucket, credit applied to it; for a credit bucket, credit consumed. */
+        var creditApplied: Double = 0.0,
         var paidOn: Long? = null,
         val parts: MutableList<PaymentPart> = mutableListOf()
     )
@@ -182,8 +183,22 @@ object CardCycleMath {
             -(LedgerMath.balances(txns, listOf(account))[account.id] ?: account.openingBalance)
         )
         if (own.isEmpty()) {
-            return Bill(account.id, false, emptyList(), null, null, 0.0, 0.0,
-                outstanding, if (outstanding < 0) -outstanding else 0.0, 0.0, 0.0, null)
+            return Bill(
+                accountId = account.id,
+                hasCycle = false,
+                statements = emptyList(),
+                previous = null,
+                nextDue = null,
+                currentBalance = 0.0,
+                cycleSpend = 0.0,
+                unbilled = 0.0,
+                outstanding = outstanding,
+                credit = if (outstanding < 0) -outstanding else 0.0,
+                paidTotal = 0.0,
+                closedRemaining = 0.0,
+                settlementOutstanding = 0.0,
+                dueInDays = null
+            )
         }
 
         // Compare local dates, not timestamps: a purchase on the statement day at 2 pm still
@@ -206,20 +221,32 @@ object CardCycleMath {
 
         val earliest = flows.minOfOrNull { it.first.date }
         var previousCloseDate: LocalDate? = null
-        if (earliest != null) {
-            var month = YearMonth.from(dateOf(earliest, zone))
+        if (earliest != null && own.isNotEmpty()) {
+            // Start one month early so the open cycle always has a real previous boundary even
+            // when the first transaction is in the current month.
+            var month = YearMonth.from(dateOf(earliest, zone)).minusMonths(1)
             val lastMonth = YearMonth.from(today)
             var generated = 0
             while (!month.isAfter(lastMonth) && generated++ < MAX_CYCLES) {
-                val setting = settingForMonth(own, month, zone)
-                if (setting != null) {
+                // A change month can legitimately contain the old close and the new rule's
+                // first close. Each candidate is accepted only by the rule that owns its date.
+                val candidates = own.mapIndexedNotNull { index, setting ->
                     val close = closeFor(month, setting)
+                    if (settingIndexForDate(own, close, zone) == index) close to index else null
+                }.toMap()
+                val closes = candidates.keys.sorted()
+                val multiClose = closes.size > 1
+                for (close in closes) {
                     if (close.isAfter(today)) break
+                    val setting = own[candidates.getValue(close)]
                     val prev = previousCloseDate
                     val net = r2(-flows.filter { (prev == null || it.third.isAfter(prev)) && !it.third.isAfter(close) }
                         .sumOf { it.second })
                     if (abs(net) > EPS) {
                         val due = dueFor(close, setting)
+                        val label = if (multiClose)
+                            "${close.dayOfMonth} ${close.format(DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH))} statement"
+                        else labelFor(close, today)
                         buckets += Bucket(
                             prev?.plusDays(1)?.let { millis(it, zone) } ?: 0L,
                             millis(close, zone),
@@ -227,7 +254,7 @@ object CardCycleMath {
                             net,
                             ownMetas.firstOrNull { it.periodEnd == millis(close, zone) }?.minimumDue,
                             false,
-                            labelFor(close, today),
+                            label,
                             setting.notifyEnabled,
                             setting.notifyDaysBefore.coerceIn(0, 60)
                         )
@@ -242,51 +269,91 @@ object CardCycleMath {
         val unbilledNet = r2(-flows.filter { lastClose == null || it.third.isAfter(lastClose) }
             .sumOf { it.second })
 
-        // Pooled payments, oldest bucket first. The cursor carries across buckets so one
-        // payment can clear several statements and the last one records its date.
+        // Pooled payments, oldest bucket first, only against what is still unpaid after any
+        // credit already in force. The cursor carries across buckets and calls, so one payment
+        // can clear several statements and the last one records its date.
         var pi = 0
         var used = 0.0
-        for (b in buckets) {
-            if (b.billed <= EPS) continue
-            var need = b.billed
-            while (need > EPS && pi < payments.size) {
-                val p = payments[pi]
-                val available = r2(p.amount - used)
-                if (available <= EPS) {
-                    pi++
-                    used = 0.0
-                    continue
-                }
-                val take = r2(minOf(need, available))
-                b.paid = r2(b.paid + take)
-                b.parts += PaymentPart(p.id, p.date, take, p.accountId)
-                need = r2(need - take)
-                used = r2(used + take)
-                if (need <= EPS) {
-                    b.paidOn = p.date
-                    break
-                }
-                if (used >= p.amount - EPS) {
-                    pi++
-                    used = 0.0
+        fun allocatePayments(upTo: LocalDate?) {
+            for (b in buckets) {
+                if (b.billed <= EPS) continue
+                var need = r2(b.billed - b.creditApplied - b.paid)
+                while (need > EPS && pi < payments.size) {
+                    val p = payments[pi]
+                    if (upTo != null && dateOf(p.date, zone).isAfter(upTo)) return
+                    val available = r2(p.amount - used)
+                    if (available <= EPS) {
+                        pi++
+                        used = 0.0
+                        continue
+                    }
+                    val take = r2(minOf(need, available))
+                    b.paid = r2(b.paid + take)
+                    b.parts += PaymentPart(p.id, p.date, take, p.accountId)
+                    need = r2(need - take)
+                    used = r2(used + take)
+                    if (need <= EPS) {
+                        b.paidOn = p.date
+                        break
+                    }
+                    if (used >= p.amount - EPS) {
+                        pi++
+                        used = 0.0
+                    }
                 }
             }
         }
 
+        // A credit in a closed bucket (including a negative opening balance) offsets positive
+        // unpaid statements oldest-first. It is not a payment: it adds no PaymentPart and does
+        // not change the billed amount. Any unconsumed credit stays as that bucket's remainder.
+        fun applyCredit(creditBucket: Bucket) {
+            var left = r2(-creditBucket.billed)
+            for (target in buckets) {
+                if (target.billed <= EPS) continue
+                if (left <= EPS) break
+                val open = r2(target.billed - target.creditApplied - target.paid)
+                if (open <= EPS) continue
+                val take = r2(minOf(open, left))
+                target.creditApplied = r2(target.creditApplied + take)
+                creditBucket.creditApplied = r2(creditBucket.creditApplied + take)
+                left = r2(left - take)
+            }
+        }
+
+        // Chronological order: negative opening credit comes first, then each closed credit
+        // after every payment dated on or before that close has been applied to earlier bills.
+        // That keeps a later credit from rewriting repayments already recorded on a bill.
+        for (creditBucket in buckets) {
+            if (creditBucket.billed >= -EPS) continue
+            if (creditBucket.opening) {
+                applyCredit(creditBucket)
+            } else {
+                allocatePayments(dateOf(creditBucket.periodEnd, zone))
+                applyCredit(creditBucket)
+            }
+        }
+        allocatePayments(null)
+
         val totalPaid = r2(payments.sumOf { it.amount })
         val allocated = r2(buckets.sumOf { it.paid })
         val leftover = r2((totalPaid - allocated).coerceAtLeast(0.0))
-        // A refund-heavy closed cycle is a credit, not a payable bill. Carry it forward so
-        // "unpaid bills + this cycle" still matches the running balance exactly.
-        val closedCredit = r2(buckets.sumOf { if (it.billed < -EPS) -it.billed else 0.0 })
-        val unbilled = r2(unbilledNet - leftover - closedCredit)
+        // Closed-cycle credits stay in the settlement line; they must not make the open cycle
+        // start below zero on the day after a close. Leftover payments do reduce this cycle.
+        val currentBalance = r2(unbilledNet - leftover)
 
         val statements = buckets.map { b ->
-            val remaining = r2(b.billed - b.paid)
+            val remaining = when {
+                b.billed > EPS ->
+                    r2((b.billed - b.creditApplied - b.paid).coerceAtLeast(0.0))
+                b.billed < -EPS -> r2(b.billed + b.creditApplied)
+                else -> 0.0
+            }
+            val settled = r2(b.creditApplied + b.paid)
             val status = when {
                 b.billed <= EPS -> Status.PAID
-                b.paid >= b.billed - EPS -> Status.PAID
-                b.paid > EPS -> Status.PARTLY_PAID
+                remaining <= EPS -> Status.PAID
+                settled > EPS -> Status.PARTLY_PAID
                 else -> Status.UNPAID
             }
             Statement(
@@ -312,7 +379,7 @@ object CardCycleMath {
             .filter { !it.opening && it.remaining > EPS && it.dueDate != null }
             .minByOrNull { it.dueDate ?: Long.MAX_VALUE }
         val dueInDays = nextDue?.dueDate?.let { ChronoUnit.DAYS.between(today, dateOf(it, zone)) }
-        val closedRemaining = r2(statements.filter { it.remaining > EPS }.sumOf { it.remaining })
+        val settlementOutstanding = r2(statements.sumOf { it.remaining })
 
         return Bill(
             accountId = account.id,
@@ -320,12 +387,14 @@ object CardCycleMath {
             statements = statements,
             previous = previous,
             nextDue = nextDue,
-            cycleSpend = if (unbilledNet > EPS) unbilledNet else 0.0,
-            unbilled = unbilled,
+            currentBalance = currentBalance,
+            cycleSpend = currentBalance,
+            unbilled = currentBalance,
             outstanding = outstanding,
             credit = if (outstanding < 0) r2(-outstanding) else 0.0,
             paidTotal = totalPaid,
-            closedRemaining = closedRemaining,
+            closedRemaining = settlementOutstanding,
+            settlementOutstanding = settlementOutstanding,
             dueInDays = dueInDays
         )
     }
@@ -340,7 +409,7 @@ object CardCycleMath {
         }
         val buckets = mutableListOf<Pair<String, Double>>()
         bill.statements.filter { it.remaining > EPS }.forEach { buckets += it.label to it.remaining }
-        if (bill.unbilled > EPS) buckets += "this cycle" to bill.unbilled
+        if (bill.currentBalance > EPS) buckets += "this cycle" to bill.currentBalance
         if (buckets.isEmpty()) return "Adds ${money(amount)} credit"
         var left = amount
         var cleared: String? = null
@@ -356,6 +425,24 @@ object CardCycleMath {
         }
         return if (cleared != null) "Clears $cleared" else "Enter an amount"
     }
+
+    /**
+     * The next unpaid, unseen statement that still deserves a reminder. Older stale notices
+     * do not block a later statement; a statement whose notice already fired is skipped.
+     */
+    fun nextReminder(
+        bill: Bill,
+        today: LocalDate,
+        zone: ZoneId = ZoneId.systemDefault(),
+        seen: (Statement) -> Boolean = { false }
+    ): Statement? = bill.statements
+        .asSequence()
+        .filter { !it.opening && it.remaining > EPS && it.dueDate != null && !seen(it) }
+        .sortedBy { it.dueDate ?: Long.MAX_VALUE }
+        .firstOrNull { statement ->
+            val due = dateOf(statement.dueDate!!, zone)
+            !today.isAfter(due.plusDays(7))
+        }
 
     /** The statement close currently open, useful when scheduling the next reminder. */
     fun nextUnpaid(bill: Bill): Statement? = bill.nextDue

@@ -107,6 +107,9 @@ fun Sparkline(v: List<Double>, modifier: Modifier, color: Color) {
     }
 }
 
+/** Every account card and the add tile share one height, so a credit card never jumps taller. */
+private val ACCOUNT_CARD_HEIGHT = 276.dp
+
 @Composable
 fun AccountCard(
     a: Account, balance: Double, series: List<Double>, hide: Boolean, parens: Boolean = false,
@@ -124,7 +127,7 @@ fun AccountCard(
     val shape = RoundedCornerShape(22.dp)
     val billed = bill != null && bill.hasCycle
     Box(
-        Modifier.fillMaxWidth().height(if (billed) 276.dp else 184.dp).clip(shape)
+        Modifier.fillMaxWidth().height(ACCOUNT_CARD_HEIGHT).clip(shape)
             .background(Brush.linearGradient(listOf(top, bottom)))
             .then(
                 if (dark) Modifier
@@ -165,12 +168,12 @@ fun AccountCard(
                         // sparkline that hides the fact that statements exist.
                         Box(
                             Modifier.height(48.dp).clip(RoundedCornerShape(13.dp))
-                                .border(1.dp, if (dark) Color.White.copy(alpha = 0.3f) else L.border, RoundedCornerShape(13.dp))
+                                .border(1.dp, if (dark) Color.White.copy(alpha = 0.24f) else L.border, RoundedCornerShape(13.dp))
                                 .tactile { onEdit?.invoke() }
-                                .padding(horizontal = 16.dp),
+                                .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Set up billing cycle", color = fg, fontSize = 12.sp, maxLines = 1)
+                            Text("Set billing cycle", color = fg, fontSize = 12.sp, maxLines = 1)
                         }
                     } else {
                         Sparkline(
@@ -184,7 +187,11 @@ fun AccountCard(
     }
 }
 
-/** The extra rows a credit card needs: outstanding, this cycle, the last bill and one action row. */
+/**
+ * Credit-card slots: current balance as the head, one settlement line that disappears when
+ * nothing is owed from closed statements, a quiet total-outstanding footer and one action row.
+ * The line stays reserved when hidden so a card never jumps.
+ */
 @Composable
 private fun CardBillBody(
     bill: CardCycleMath.Bill, base: Color, fg: Color, muted: Color, hide: Boolean,
@@ -192,78 +199,101 @@ private fun CardBillBody(
 ) {
     val credit = bill.outstanding < -0.004
     val owed = bill.outstanding > 0.004
-    val prev = bill.previous
+    val currentCredit = bill.currentBalance < -0.004
+    val settlement = bill.settlementOutstanding
+    val showSettlement = settlement > 0.005
     val due = bill.nextDue
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    val days = if (due != null) bill.dueInDays else null
+    val dueSoon = days != null && days <= 3
+    val dueColor = when {
+        days != null && days < 0 -> L.red
+        dueSoon -> L.warn
+        else -> muted
+    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
         Column {
             Text(
-                (if (credit) "In credit" else "Total outstanding").uppercase(),
+                "CURRENT BALANCE",
                 color = muted, fontSize = 9.5.sp, letterSpacing = 1.35.sp,
                 fontWeight = FontWeight.Medium
             )
             Spacer(Modifier.height(1.dp))
-            // The newest balance is the hero; the supporting lines stay quiet around it.
             Num(
-                when { hide -> "••••••"; credit -> inrS(bill.credit); else -> inrS(bill.outstanding) },
-                size = 36.sp, color = when { hide -> fg; credit -> L.green; else -> L.red },
+                when {
+                    hide -> "••••••"
+                    currentCredit -> "Credit ${inrS(-bill.currentBalance)}"
+                    else -> inrS(bill.currentBalance)
+                },
+                size = 34.sp,
+                color = when { hide -> fg; currentCredit -> L.green; else -> fg },
                 weight = FontWeight.Light
             )
-            Text(
-                if (hide) "This cycle ••••••" else "This cycle ${inrS(bill.cycleSpend)}",
-                color = muted, fontSize = 10.5.sp, maxLines = 1
-            )
         }
-        if (prev != null) {
-            val days = if (due != null && due.periodEnd == prev.periodEnd) bill.dueInDays else null
-            val statusLine = when (prev.status) {
-                CardCycleMath.Status.PAID -> prev.paidOn?.let { "Paid ${dayShort(it)}" } ?: "Paid"
-                else -> buildString {
-                    append(
-                        if (prev.status == CardCycleMath.Status.PARTLY_PAID) "Partly paid · "
-                        else "Unpaid · "
-                    )
-                    append(if (hide) "••••" else inrS(prev.remaining))
-                    prev.dueDate?.let { append(" due ${dayShort(it)}") }
-                    if (due != null && due.periodEnd == prev.periodEnd) {
-                        append(" · ").append(dueInShort(days))
+        Box(Modifier.fillMaxWidth().height(48.dp)) {
+            if (showSettlement) {
+                Row(
+                    Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // A due-soon warning opens the Transfer sheet; otherwise the line opens
+                    // the statement history.
+                    val lineClick = if (dueSoon) onPay ?: onStatement else onStatement
+                    Row(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .then(if (lineClick != null) Modifier.clickable(onClick = lineClick) else Modifier),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Settlement · ${if (hide) "••••" else inrS(settlement)}",
+                                color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            val line = if (due != null && due.dueDate != null) buildString {
+                                append(due.label)
+                                append(" · ").append(statementStatus(due))
+                                append(" · due ").append(dayShort(due.dueDate))
+                                append(" · ").append(dueInShort(days))
+                            } else bill.previous?.let {
+                                "${it.label} · ${statementStatus(it)}"
+                            } ?: "Opening balance"
+                            Text(
+                                line, color = dueColor, fontSize = 10.5.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (!dueSoon && onStatement != null) {
+                            Icon(Icons.Rounded.ChevronRight, "Open statements", tint = muted,
+                                modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    if (dueSoon && onPay != null) {
+                        Box(
+                            Modifier.widthIn(min = 52.dp).fillMaxHeight()
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, dueColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                                .tactile(onPay),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Pay", color = dueColor, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        }
                     }
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
-                    .then(if (onStatement != null) Modifier.clickable(onClick = onStatement) else Modifier),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(prev.label, color = fg, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        statusLine,
-                        color = when {
-                            prev.status == CardCycleMath.Status.PAID -> muted
-                            days != null && days < 0 -> L.red
-                            days != null && days <= 3 -> L.warn
-                            else -> muted
-                        },
-                        fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (onStatement != null) Icon(Icons.Rounded.ChevronRight, "Open statements", tint = muted,
-                    modifier = Modifier.size(16.dp))
-            }
-        } else {
-            Text(
-                when {
-                    hide -> "No statement yet"
-                    bill.closedRemaining > 0.005 -> "Opening balance carried"
-                    else -> "No statement yet · this cycle ${inrS(bill.cycleSpend)}"
-                },
-                color = muted, fontSize = 10.5.sp, maxLines = 1
-            )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            when {
+                hide -> "TOTAL OUTSTANDING ••••••"
+                credit -> "CREDIT ${inrS(bill.credit)}"
+                else -> "TOTAL OUTSTANDING ${inrS(bill.outstanding)}"
+            },
+            color = muted, fontSize = 9.5.sp, letterSpacing = 0.9.sp,
+            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (owed && onPay != null) {
                 Box(
-                    Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(13.dp))
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(13.dp))
                         .background(fg).tactile(onPay),
                     contentAlignment = Alignment.Center
                 ) {
@@ -273,7 +303,7 @@ private fun CardBillBody(
             }
             if (onStatement != null) {
                 Box(
-                    Modifier.weight(if (owed && onPay != null) 0.8f else 1f).height(48.dp)
+                    Modifier.weight(if (owed && onPay != null) 0.8f else 1f).fillMaxHeight()
                         .clip(RoundedCornerShape(13.dp)).border(1.dp, fg.copy(alpha = 0.3f), RoundedCornerShape(13.dp))
                         .tactile(onStatement),
                     contentAlignment = Alignment.Center
@@ -302,7 +332,7 @@ private fun dueInShort(days: Long?): String = when {
 private fun AddCard(onClick: () -> Unit) {
     val shape = RoundedCornerShape(22.dp)
     Box(
-        Modifier.fillMaxWidth().height(184.dp).clip(shape).border(1.dp, L.border, shape).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().height(ACCOUNT_CARD_HEIGHT).clip(shape).border(1.dp, L.border, shape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -606,25 +636,32 @@ fun CardStatementSheet(
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             Column(Modifier.weight(1f)) {
-                Cap(if (bill.credit > 0.005) "In credit" else "Total outstanding")
+                Cap("Total outstanding")
                 Spacer(Modifier.height(4.dp))
                 Num(
                     when {
                         hide -> "••••••"
-                        bill.credit > 0.005 -> inrS(bill.credit)
+                        bill.credit > 0.005 -> "Credit ${inrS(bill.credit)}"
                         else -> inrS(bill.outstanding)
                     },
                     size = 30.sp, color = when {
                         hide -> L.text
                         bill.credit > 0.005 -> L.green
-                        else -> L.red
+                        else -> L.text
                     }, weight = FontWeight.Light
                 )
             }
             Column {
-                Cap("This cycle")
+                Cap("Current balance")
                 Spacer(Modifier.height(4.dp))
-                Num(if (hide) "••••" else inrS(bill.cycleSpend), size = 15.sp)
+                Num(
+                    when {
+                        hide -> "••••"
+                        bill.currentBalance < -0.005 -> "Credit ${inrS(-bill.currentBalance)}"
+                        else -> inrS(bill.currentBalance)
+                    },
+                    size = 15.sp
+                )
             }
         }
         if (bill.outstanding > 0.005) MonoButton("Pay bill", onPay, Modifier.fillMaxWidth().heightIn(min = 48.dp))
@@ -648,7 +685,8 @@ fun CardStatementSheet(
                 StatementAmount("Remaining", s.remaining, hide,
                     color = if (s.remaining > 0.005) L.red else L.muted)
                 if (!s.opening) {
-                    val timing = if (bill.nextDue?.periodEnd == s.periodEnd) dueInShort(bill.dueInDays) else ""
+                    val next = bill.nextDue?.periodEnd == s.periodEnd
+                    val timing = if (next) dueInShort(bill.dueInDays) else ""
                     val dueText = when {
                         s.status == CardCycleMath.Status.PAID ->
                             s.paidOn?.let { "Paid ${dayShort(it)}" } ?: "Paid"
@@ -658,7 +696,25 @@ fun CardStatementSheet(
                         }
                         else -> ""
                     }
-                    if (dueText.isNotBlank()) Text(dueText, color = L.muted, fontSize = 12.sp)
+                    if (dueText.isNotBlank()) {
+                        val days = if (next) bill.dueInDays else null
+                        val warn = next && days != null && days <= 3
+                        val dueColor = when {
+                            !warn -> L.muted
+                            days != null && days < 0 -> L.red
+                            else -> L.warn
+                        }
+                        Text(
+                            dueText,
+                            color = dueColor,
+                            fontSize = 12.sp,
+                            modifier = if (warn) Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onPay)
+                                .padding(vertical = 8.dp)
+                            else Modifier
+                        )
+                    }
                 }
                 if (s.repayments.isNotEmpty()) {
                     Cap("Repayments", color = L.muted)

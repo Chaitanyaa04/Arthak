@@ -30,6 +30,9 @@ private const val KEY_ACCOUNT = "account"
 object CardDueScheduler {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    internal fun quietWaitMs(prefs: AppPrefs, key: String, nowMs: Long): Long =
+        (prefs.lastPrompt(key) + prefs.cooldownMs() - nowMs).coerceAtLeast(0L)
+
     fun sync(c: Context) {
         val app = c.applicationContext
         val wm = WorkManager.getInstance(app)
@@ -51,17 +54,22 @@ object CardDueScheduler {
 
                 wm.cancelAllWorkByTag(CARD_DUE_TAG)
                 for (a in accounts) {
-                    val bill = CardCycleMath.calculate(a, txns, cycles, metas, today, zone)
-                    val due = bill.nextDue ?: continue
-                    val dueMs = due.dueDate ?: continue
                     // Reminder switches are a current preference, not a historical boundary.
                     val latest = cycles.filter { it.accountId == a.id }.maxByOrNull { it.effectiveFrom } ?: continue
-                    if (!latest.notifyEnabled || prefs.hasCardDueSeen(a.id, due.periodEnd)) continue
+                    if (!latest.notifyEnabled) continue
+                    val bill = CardCycleMath.calculate(a, txns, cycles, metas, today, zone)
+                    val due = CardCycleMath.nextReminder(bill, today, zone) {
+                        prefs.hasCardDueSeen(a.id, it.periodEnd)
+                    } ?: continue
+                    val dueMs = due.dueDate ?: continue
                     val dueDate = Instant.ofEpochMilli(dueMs).atZone(zone).toLocalDate()
-                    if (today.isAfter(dueDate.plusDays(7))) continue
-                    val notifyDate = dueDate.minusDays(latest.notifyDaysBefore.toLong())
+                    val notifyDate = dueDate.minusDays(latest.notifyDaysBefore.coerceIn(0, 60).toLong())
                     val runAt = ZonedDateTime.of(notifyDate, LocalTime.of(9, 0), zone)
-                    val delay = Duration.between(now, runAt).toMillis().coerceAtLeast(0L)
+                    val dueDelay = Duration.between(now, runAt).toMillis().coerceAtLeast(0L)
+                    // Do not repeat a reminder inside the user's quiet period. A later unpaid
+                    // statement waits for the same cooldown instead of being dropped.
+                    val quietWait = quietWaitMs(prefs, "card-due-${a.id}", System.currentTimeMillis())
+                    val delay = maxOf(dueDelay, quietWait)
                     val req = OneTimeWorkRequestBuilder<CardDueWorker>()
                         .setInitialDelay(delay, TimeUnit.MILLISECONDS)
                         .setInputData(workDataOf(KEY_ACCOUNT to a.id))
@@ -81,6 +89,7 @@ class CardDueWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p)
         if (id == 0L) return Result.success()
         val prefs = AppPrefs.get(app)
         if (!prefs.remindersEnabled.value) return Result.success()
+        if (!Perms.notifications(app)) return Result.success()
 
         val d = AppDatabase.get(app).dao()
         val account = d.allAccounts().firstOrNull { it.id == id && it.type == "CARD" && !it.archived }
@@ -93,20 +102,28 @@ class CardDueWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p)
         val bill = CardCycleMath.calculate(
             account, d.allTxns(), cycles, d.allStatementMetas(), today, zone
         )
-        val due = bill.nextDue ?: return Result.success()
+        val due = CardCycleMath.nextReminder(bill, today, zone) {
+            prefs.hasCardDueSeen(id, it.periodEnd)
+        } ?: return Result.success()
         val dueMs = due.dueDate ?: return Result.success()
-        if (due.remaining <= 0.005) return Result.success()
-        if (prefs.hasCardDueSeen(id, due.periodEnd)) return Result.success()
 
         val dueDate = Instant.ofEpochMilli(dueMs).atZone(zone).toLocalDate()
-        val notifyDate = dueDate.minusDays(latest.notifyDaysBefore.toLong())
+        val notifyDate = dueDate.minusDays(latest.notifyDaysBefore.coerceIn(0, 60).toLong())
         // A clock change can fire the job early; the next sync will schedule it again.
         if (today.isBefore(notifyDate)) return Result.success()
-        if (today.isAfter(dueDate.plusDays(7))) return Result.success()
 
+        // Respect the existing "stay quiet after a prompt" preference for this card. A blocked
+        // attempt is rescheduled after the quiet window rather than silently lost.
+        val key = "card-due-$id"
+        if (!prefs.tryClaimPrompt(key, System.currentTimeMillis(), prefs.cooldownMs())) {
+            CardDueScheduler.sync(app)
+            return Result.success()
+        }
         if (ReminderNotifier.cardDue(app, account.name, dueDate, 8200 + (id % 500).toInt())) {
             prefs.markCardDueSeen(id, due.periodEnd)
         }
+        // Pick up the next unpaid statement (and let the quiet window delay it if needed).
+        CardDueScheduler.sync(app)
         return Result.success()
     }
 }

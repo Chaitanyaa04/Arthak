@@ -78,7 +78,7 @@ The visible word is **Event**; internal database and backup keys stay Trip-based
 
 ## Credit cards
 
-Open a card → **Edit** → **Billing cycle** to set the statement day and due date; changes apply forward and never rewrite a closed bill. Statements are rebuilt from the card's transactions, so there is no status to maintain. The card tile shows total outstanding, this cycle's spend and the latest bill with its due date and status. **Pay bill** opens a transfer into the card with the last-used source account and the full bill prefilled. A payment lowers the balance and clears the oldest bill first; overpaying leaves a credit on the card. Enter an optional **Minimum due** in a statement to add a minimum chip to the transfer sheet. Reminders are optional per card (three days before by default) and show no amount on the lock screen.
+Open a card → **Edit** → **Billing cycle** to set the statement day and due date; changes apply forward and never rewrite a closed bill. Statements are rebuilt from the card's transactions, so there is no status to maintain. The card tile leads with the current open-cycle balance, shows a settlement line when closed statements are unpaid (with its due date and status) and keeps total outstanding quiet underneath. **Pay bill** opens a transfer into the card with the last-used source account and the full bill prefilled; a due-soon warning also opens the transfer sheet. A payment lowers the balance and clears the oldest bill first; overpaying leaves a credit on the card. Enter an optional **Minimum due** in a statement to add a minimum chip to the transfer sheet. Reminders are optional per card (three days before by default), pick up later unpaid statements, and show no amount on the lock screen.
 
 ## Payment prompts
 

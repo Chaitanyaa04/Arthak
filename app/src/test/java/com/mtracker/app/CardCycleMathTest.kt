@@ -197,7 +197,7 @@ class CardCycleMathTest {
     }
 
     @Test
-    fun aMidYearChangeAppliesFromTheNextBoundary() {
+    fun aMidYearChangeStartsAtItsFirstFutureClose() {
         val old = setting(effective = day(2025, 1, 1), statementDay = 25)
         val new = setting(effective = day(2025, 3, 15), statementDay = 5)
         val b = bill(
@@ -213,18 +213,19 @@ class CardCycleMathTest {
         val ends = b.statements.filter { !it.opening }.map { it.periodEnd }
         assertTrue(day(2025, 1, 25) in ends)
         assertTrue(day(2025, 2, 25) in ends)
-        // No bill had closed when the change was saved on 15 March, so the new 5th owns March
-        // even though 5 March had already passed. April then closes on the 5th too.
-        assertTrue(day(2025, 3, 5) in ends)
+        // The change was saved on 15 March; the old 25 March close no longer happens and
+        // the new 5th cannot reach back to 5 March. Its first close is 5 April.
+        assertFalse(day(2025, 3, 5) in ends)
         assertFalse(day(2025, 3, 25) in ends)
         assertTrue(day(2025, 4, 5) in ends)
+        val apr = b.statements.first { it.periodEnd == day(2025, 4, 5) }
+        assertEquals(200.0, apr.billed, 0.005)
     }
 
     @Test
-    fun changingToAnEarlierCloseAfterItPassedUsesTheNewCutoff() {
+    fun changingToAnEarlierDayDoesNotRewriteAPastOrSameDayClose() {
         // The card was on the 15th and the user changes it to the 13th on the 15th. The
-        // 15th bill had not closed before the change, so the 13th owns December and the
-        // 14th–15th purchases stay in the open cycle.
+        // 15th cut-off has already happened that day, so December stays on the 15th.
         val old = setting(effective = day(2025, 1, 1), statementDay = 15)
         val new = setting(effective = day(2025, 12, 15), statementDay = 13)
         val b = bill(
@@ -237,11 +238,54 @@ class CardCycleMathTest {
             today = date(2025, 12, 15)
         )
         val dec = b.statements.first { it.label == "Dec statement" }
-        assertEquals(day(2025, 12, 13), dec.periodEnd)
-        assertEquals(300.0, dec.billed, 0.005)
-        assertEquals(50.0, b.unbilled, 0.005)
-        assertFalse(b.statements.any { it.periodEnd == day(2025, 12, 15) })
-        assertEquals(b.outstanding, b.closedRemaining + b.unbilled, 0.005)
+        assertEquals(day(2025, 12, 15), dec.periodEnd)
+        assertEquals(350.0, dec.billed, 0.005)
+        assertEquals(0.0, b.currentBalance, 0.005)
+        assertFalse(b.statements.any { it.periodEnd == day(2025, 12, 13) })
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
+    }
+
+    @Test
+    fun newStatementDayStartsAtItsFirstCloseAfterTheChangeDay() {
+        val old = setting(effective = day(2025, 1, 1), statementDay = 15)
+        val new = setting(effective = day(2025, 12, 15), statementDay = 13)
+        val b = bill(
+            listOf(
+                expense(200.0, day(2025, 12, 10)),
+                expense(50.0, day(2025, 12, 16)),
+                expense(25.0, day(2026, 1, 5))
+            ),
+            settings = listOf(old, new),
+            today = date(2026, 1, 20)
+        )
+        val dec = b.statements.first { it.periodEnd == day(2025, 12, 15) }
+        assertEquals(200.0, dec.billed, 0.005)
+        val jan = b.statements.first { it.periodEnd == day(2026, 1, 13) }
+        assertEquals(75.0, jan.billed, 0.005)
+        assertFalse(b.statements.any { it.periodEnd == day(2025, 12, 13) })
+    }
+
+    @Test
+    fun anOldCloseBeforeTheChangeAndANewCloseAfterItBothStay() {
+        // Old day 10 closed on 10 Jan before the change. The new day 20 then closes on
+        // 20 Jan for the rest of the month: both boundaries are kept.
+        val old = setting(effective = day(2025, 1, 1), statementDay = 10)
+        val new = setting(effective = day(2025, 1, 15), statementDay = 20)
+        val b = bill(
+            listOf(
+                expense(100.0, day(2025, 1, 2)),
+                expense(200.0, day(2025, 1, 12)),
+                expense(300.0, day(2025, 1, 18))
+            ),
+            settings = listOf(old, new),
+            today = date(2025, 1, 25),
+            account = Account(1, "Card", "CARD", 0.0)
+        )
+        val closes = b.statements.filter { !it.opening }.associate { it.periodEnd to it.billed }
+        assertEquals(100.0, closes[day(2025, 1, 10)] ?: 0.0, 0.005)
+        assertEquals(500.0, closes[day(2025, 1, 20)] ?: 0.0, 0.005)
+        assertEquals(600.0, b.settlementOutstanding, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
     }
 
     @Test
@@ -331,7 +375,7 @@ class CardCycleMathTest {
     }
 
     @Test
-    fun aRefundHeavierThanItsCycleBecomesCreditAndStillBalances() {
+    fun aRefundHeavierThanItsCycleStaysInSettlementAndStillBalances() {
         val txns = listOf(
             expense(300.0, day(2025, 10, 10)),
             refund(500.0, day(2025, 10, 12)),
@@ -340,9 +384,255 @@ class CardCycleMathTest {
         val b = bill(txns, account = Account(1, "Card", "CARD", 0.0))
         val ledger = -(LedgerMath.balances(txns, listOf(Account(1, "Card", "CARD", 0.0)))[1] ?: 0.0)
         assertEquals(ledger, b.outstanding, 0.005)
-        assertEquals(b.outstanding, b.closedRemaining + b.unbilled, 0.005)
+        assertEquals(800.0, b.settlementOutstanding, 0.005)
+        assertEquals(0.0, b.currentBalance, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
         assertEquals(CardCycleMath.Status.PAID, b.statements.first { it.label == "Oct statement" }.status)
-        assertEquals(-200.0, b.unbilled, 0.005)
+        assertEquals(-200.0, b.statements.first { it.label == "Oct statement" }.billed, 0.005)
+    }
+
+    @Test
+    fun currentBalanceStartsFreshAfterACloseAndCarriesOnlyOpenSpend() {
+        val settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 10, dueValue = 15))
+        val zeroOpening = Account(1, "Card", "CARD", 0.0)
+        val afterClose = bill(
+            listOf(expense(1_000.0, day(2025, 3, 2))),
+            settings,
+            today = date(2025, 3, 11),
+            account = zeroOpening
+        )
+        assertEquals(0.0, afterClose.currentBalance, 0.005)
+        assertEquals(1_000.0, afterClose.settlementOutstanding, 0.005)
+        assertEquals(0.0, afterClose.unbilled, 0.005)
+
+        val nextSpend = bill(
+            listOf(expense(1_000.0, day(2025, 3, 2)), expense(250.0, day(2025, 3, 12))),
+            settings,
+            today = date(2025, 3, 20),
+            account = zeroOpening
+        )
+        assertEquals(250.0, nextSpend.currentBalance, 0.005)
+        assertEquals(1_000.0, nextSpend.settlementOutstanding, 0.005)
+        assertEquals(nextSpend.outstanding, nextSpend.settlementOutstanding + nextSpend.currentBalance, 0.005)
+    }
+
+    @Test
+    fun nextReminderSkipsStaleAndAlreadySeenStatements() {
+        val settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 10, dueValue = 30))
+        val b = bill(
+            listOf(
+                expense(100.0, day(2025, 3, 2)),
+                expense(200.0, day(2025, 4, 2)),
+                expense(300.0, day(2025, 5, 2))
+            ),
+            settings,
+            today = date(2025, 5, 12)
+        )
+        // The March due date is more than a week past, so it must not block April.
+        val apr = CardCycleMath.nextReminder(b, date(2025, 5, 12), zone)
+        assertNotNull(apr)
+        assertEquals(day(2025, 4, 10), apr.periodEnd)
+        val may = CardCycleMath.nextReminder(b, date(2025, 5, 12), zone) {
+            it.periodEnd == day(2025, 4, 10)
+        }
+        assertNotNull(may)
+        assertEquals(day(2025, 5, 10), may.periodEnd)
+        assertNull(CardCycleMath.nextReminder(b, date(2025, 5, 12), zone) { true })
+        val staleOnly = bill(
+            listOf(expense(100.0, day(2025, 3, 2))),
+            settings,
+            today = date(2025, 4, 25)
+        )
+        assertNull(CardCycleMath.nextReminder(staleOnly, date(2025, 4, 25), zone))
+    }
+
+    @Test
+    fun aClosedCreditFullyOffsetsAnOlderUnpaidStatement() {
+        val settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 10, dueValue = 15))
+        val zero = Account(1, "Card", "CARD", 0.0)
+        val txns = listOf(
+            expense(500.0, day(2025, 3, 2)),
+            refund(500.0, day(2025, 4, 2))
+        )
+        val b = bill(txns, settings, today = date(2025, 5, 15), account = zero)
+        val mar = b.statements.first { it.label == "Mar statement" }
+        val apr = b.statements.first { it.label == "Apr statement" }
+        assertEquals(500.0, mar.billed, 0.005)
+        assertEquals(0.0, mar.remaining, 0.005)
+        assertEquals(0.0, mar.paid, 0.005)
+        assertTrue(mar.repayments.isEmpty())
+        assertEquals(CardCycleMath.Status.PAID, mar.status)
+        assertEquals(-500.0, apr.billed, 0.005)
+        assertEquals(0.0, apr.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PAID, apr.status)
+        assertEquals(0.0, b.settlementOutstanding, 0.005)
+        assertEquals(0.0, b.currentBalance, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
+        assertEquals(0.0, b.outstanding, 0.005)
+        assertNull(b.nextDue)
+        assertNull(CardCycleMath.nextReminder(b, date(2025, 5, 15), zone))
+    }
+
+    @Test
+    fun aClosedCreditPartiallyOffsetsAnOlderUnpaidStatement() {
+        val settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 10, dueValue = 15))
+        val zero = Account(1, "Card", "CARD", 0.0)
+        val txns = listOf(
+            expense(500.0, day(2025, 3, 2)),
+            refund(200.0, day(2025, 4, 2))
+        )
+        val b = bill(txns, settings, today = date(2025, 5, 15), account = zero)
+        val mar = b.statements.first { it.label == "Mar statement" }
+        val apr = b.statements.first { it.label == "Apr statement" }
+        assertEquals(500.0, mar.billed, 0.005)
+        assertEquals(0.0, mar.paid, 0.005)
+        assertEquals(300.0, mar.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PARTLY_PAID, mar.status)
+        assertTrue(mar.repayments.isEmpty())
+        assertEquals(0.0, apr.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PAID, apr.status)
+        assertEquals(300.0, b.settlementOutstanding, 0.005)
+        assertEquals(0.0, b.currentBalance, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
+        assertEquals(300.0, b.outstanding, 0.005)
+        assertEquals(mar, b.nextDue)
+    }
+
+    @Test
+    fun aClosedCreditCarriesForwardAcrossLaterStatements() {
+        val settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 10, dueValue = 15))
+        val zero = Account(1, "Card", "CARD", 0.0)
+        val txns = listOf(
+            expense(200.0, day(2025, 3, 2)),
+            refund(1_000.0, day(2025, 3, 5)),
+            expense(500.0, day(2025, 4, 2)),
+            expense(500.0, day(2025, 5, 2))
+        )
+        val b = bill(txns, settings, today = date(2025, 6, 15), account = zero)
+        val mar = b.statements.first { it.label == "Mar statement" }
+        val apr = b.statements.first { it.label == "Apr statement" }
+        val may = b.statements.first { it.label == "May statement" }
+        assertEquals(-800.0, mar.billed, 0.005)
+        assertEquals(0.0, mar.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PAID, mar.status)
+        assertEquals(0.0, apr.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PAID, apr.status)
+        assertEquals(0.0, apr.paid, 0.005)
+        assertTrue(apr.repayments.isEmpty())
+        assertEquals(200.0, may.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PARTLY_PAID, may.status)
+        assertEquals(200.0, b.settlementOutstanding, 0.005)
+        assertEquals(0.0, b.currentBalance, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
+        assertEquals(200.0, b.outstanding, 0.005)
+        assertEquals(may, b.nextDue)
+    }
+
+    @Test
+    fun aLaterCreditDoesNotRewriteAPreviouslyPaidBill() {
+        val settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 10, dueValue = 15))
+        val zero = Account(1, "Card", "CARD", 0.0)
+        val txns = listOf(
+            expense(1_000.0, day(2025, 3, 2)),
+            payment(1_000.0, day(2025, 4, 5)),
+            refund(500.0, day(2025, 5, 2))
+        )
+        val b = bill(txns, settings, today = date(2025, 6, 15), account = zero)
+        val mar = b.statements.first { it.label == "Mar statement" }
+        val may = b.statements.first { it.label == "May statement" }
+        assertEquals(1_000.0, mar.paid, 0.005)
+        assertEquals(1, mar.repayments.size)
+        assertEquals(1_000.0, mar.repayments.single().amount, 0.005)
+        assertEquals(0.0, mar.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PAID, mar.status)
+        assertEquals(-500.0, may.billed, 0.005)
+        assertEquals(-500.0, may.remaining, 0.005)
+        assertTrue(may.repayments.isEmpty())
+        assertEquals(-500.0, b.settlementOutstanding, 0.005)
+        assertEquals(0.0, b.currentBalance, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
+        assertEquals(-500.0, b.outstanding, 0.005)
+    }
+
+    @Test
+    fun aLaterCreditOffsetsOnlyTheUnpaidPartOfAPartlyPaidBill() {
+        val settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 10, dueValue = 15))
+        val zero = Account(1, "Card", "CARD", 0.0)
+        val txns = listOf(
+            expense(1_000.0, day(2025, 3, 2)),
+            payment(400.0, day(2025, 4, 5)),
+            refund(500.0, day(2025, 5, 2))
+        )
+        val b = bill(txns, settings, today = date(2025, 6, 15), account = zero)
+        val mar = b.statements.first { it.label == "Mar statement" }
+        val may = b.statements.first { it.label == "May statement" }
+        assertEquals(400.0, mar.paid, 0.005)
+        assertEquals(1, mar.repayments.size)
+        assertEquals(400.0, mar.repayments.single().amount, 0.005)
+        assertEquals(100.0, mar.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PARTLY_PAID, mar.status)
+        assertEquals(0.0, may.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PAID, may.status)
+        assertTrue(may.repayments.isEmpty())
+        assertEquals(100.0, b.settlementOutstanding, 0.005)
+        assertEquals(0.0, b.currentBalance, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
+        assertEquals(100.0, b.outstanding, 0.005)
+    }
+
+    @Test
+    fun anEarlierCreditCarriesForwardBeforeALaterPayment() {
+        val settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 10, dueValue = 15))
+        val zero = Account(1, "Card", "CARD", 0.0)
+        val txns = listOf(
+            expense(200.0, day(2025, 3, 2)),
+            refund(700.0, day(2025, 3, 5)),
+            expense(800.0, day(2025, 4, 2)),
+            payment(200.0, day(2025, 5, 5))
+        )
+        val b = bill(txns, settings, today = date(2025, 6, 15), account = zero)
+        val mar = b.statements.first { it.label == "Mar statement" }
+        val apr = b.statements.first { it.label == "Apr statement" }
+        assertEquals(-500.0, mar.billed, 0.005)
+        assertEquals(0.0, mar.remaining, 0.005)
+        assertTrue(mar.repayments.isEmpty())
+        assertEquals(800.0, apr.billed, 0.005)
+        assertEquals(200.0, apr.paid, 0.005)
+        assertEquals(200.0, apr.repayments.sumOf { it.amount }, 0.005)
+        assertEquals(100.0, apr.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PARTLY_PAID, apr.status)
+        assertEquals(100.0, b.settlementOutstanding, 0.005)
+        assertEquals(0.0, b.currentBalance, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
+        assertEquals(100.0, b.outstanding, 0.005)
+    }
+
+    @Test
+    fun creditAndPaymentApplyOnlyAgainstWhatRemains() {
+        val settings = listOf(setting(effective = day(2025, 1, 1), statementDay = 10, dueValue = 15))
+        val zero = Account(1, "Card", "CARD", 0.0)
+        val txns = listOf(
+            expense(800.0, day(2025, 3, 2)),
+            refund(500.0, day(2025, 4, 2)),
+            payment(400.0, day(2025, 5, 5))
+        )
+        val b = bill(txns, settings, today = date(2025, 5, 15), account = zero)
+        val ledger = -(LedgerMath.balances(txns, listOf(zero))[1] ?: 0.0)
+        val mar = b.statements.first { it.label == "Mar statement" }
+        val apr = b.statements.first { it.label == "Apr statement" }
+        assertEquals(800.0, mar.billed, 0.005)
+        assertEquals(300.0, mar.paid, 0.005)
+        assertEquals(300.0, mar.repayments.sumOf { it.amount }, 0.005)
+        assertEquals(0.0, mar.remaining, 0.005)
+        assertEquals(CardCycleMath.Status.PAID, mar.status)
+        assertEquals(day(2025, 5, 5), mar.paidOn)
+        assertEquals(0.0, apr.remaining, 0.005)
+        assertEquals(-100.0, b.currentBalance, 0.005)
+        assertEquals(0.0, b.settlementOutstanding, 0.005)
+        assertEquals(ledger, b.outstanding, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
+        assertEquals(-100.0, b.outstanding, 0.005)
+        assertNull(b.nextDue)
     }
 
     @Test
@@ -377,5 +667,9 @@ class CardCycleMathTest {
         assertEquals(-200.0, opening.billed, 0.005)
         assertNotNull(opening)
         assertEquals(null, opening.dueDate)
+        assertEquals(0.0, opening.remaining, 0.005)
+        val mar = b.statements.first { it.label == "Mar statement" }
+        assertEquals(100.0, mar.remaining, 0.005)
+        assertEquals(b.outstanding, b.settlementOutstanding + b.currentBalance, 0.005)
     }
 }

@@ -434,6 +434,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val ids = oldAdjustmentIds.value.toSet()
         val n = if (ids.isEmpty()) 0 else repo.convertOldSuspenseAdjustments(ids)
         oldAdjustmentIds.value = emptyList()
+        if (n > 0) syncCardDue()
         onResult(n)
     }
 
@@ -556,6 +557,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun importCsv(uri: Uri, done: (String) -> Unit) = viewModelScope.launch {
         val r = runCatching { repo.importCsv(getApplication<Application>().contentResolver, uri) }
+        if (r.isSuccess) syncCardDue()
         done(r.fold({ "Imported $it transactions" }, { "Import failed: not a valid ledger CSV" }))
     }
 
@@ -591,6 +593,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             BackupManager.restore(AppDatabase.get(app), txt, passphrase, app)
         }
+        if (r.isSuccess) syncCardDue()
         done(r.fold(
             { "Restored $it transactions" },
             { "Restore failed: ${it.message ?: "check the backup file and passphrase"}" }
