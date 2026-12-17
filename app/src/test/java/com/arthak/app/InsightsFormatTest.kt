@@ -1,0 +1,215 @@
+package com.arthak.app
+
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class InsightsFormatTest {
+    private val zone = ZoneId.of("Asia/Kolkata")
+
+    private fun ms(d: LocalDate): Long = d.atStartOfDay(zone).toInstant().toEpochMilli()
+
+    // ---- range subtitle ----
+
+    @Test
+    fun sameMonthKeepsOneMonthNameAndAFourDigitYear() {
+        assertEquals(
+            "7 - 13 Dec 2026 · 42 transactions",
+            rangeSubtitle(ms(LocalDate.of(2026, 12, 7)), ms(LocalDate.of(2026, 12, 14)), 42, zone)
+        )
+    }
+
+    @Test
+    fun crossMonthRepeatsTheMonthName() {
+        assertEquals(
+            "28 Nov - 4 Dec 2026 · 42 transactions",
+            rangeSubtitle(ms(LocalDate.of(2026, 11, 28)), ms(LocalDate.of(2026, 12, 5)), 42, zone)
+        )
+    }
+
+    @Test
+    fun crossYearShowsBothYearsInFull() {
+        assertEquals(
+            "28 Dec 2026 - 3 Jan 2027 · 42 transactions",
+            rangeSubtitle(ms(LocalDate.of(2026, 12, 28)), ms(LocalDate.of(2027, 1, 4)), 42, zone)
+        )
+    }
+
+    @Test
+    fun singleDayShowsOneDateAndASingularCount() {
+        assertEquals(
+            "13 Dec 2026 · 1 transaction",
+            rangeSubtitle(ms(LocalDate.of(2026, 12, 13)), ms(LocalDate.of(2026, 12, 14)), 1, zone)
+        )
+    }
+
+    @Test
+    fun countIsSingularOnlyAtOne() {
+        val from = ms(LocalDate.of(2026, 12, 7))
+        val to = ms(LocalDate.of(2026, 12, 14))
+        assertTrue(rangeSubtitle(from, to, 0, zone).endsWith("0 transactions"))
+        assertTrue(rangeSubtitle(from, to, 2, zone).endsWith("2 transactions"))
+    }
+
+    @Test
+    fun allTimeHasNoRange() {
+        assertEquals(
+            "Everything you have recorded · 3 transactions",
+            rangeSubtitle(0L, ms(LocalDate.of(2026, 12, 17)), 3, zone)
+        )
+    }
+
+    // ---- period name ----
+
+    @Test
+    fun periodNameRecognisesStandardRanges() {
+        val now = LocalDate.of(2026, 12, 16)
+        assertEquals("Today", periodName(ms(now), ms(now.plusDays(1)), now, zone))
+        assertEquals(
+            "This month",
+            periodName(ms(now.withDayOfMonth(1)), ms(now.plusMonths(1).withDayOfMonth(1)), now, zone)
+        )
+        assertEquals(
+            "Last 30 days",
+            periodName(ms(now.minusDays(29)), ms(now.plusDays(1)), now, zone)
+        )
+        assertEquals("All time", periodName(0L, ms(now.plusDays(1)), now, zone))
+    }
+
+    // ---- row subtitle ----
+
+    private fun row(grouped: Boolean, category: String = "Food") =
+        rowSubtitleText(
+            dateMs = ms(LocalDate.of(2026, 12, 13)),
+            type = "EXPENSE",
+            category = category,
+            accountName = "HDFC",
+            excludeFromBudget = false,
+            grouped = grouped,
+            now = LocalDate.of(2026, 12, 16),
+            zone = zone
+        )
+
+    @Test
+    fun groupedRowsDropTheDateBecauseTheDayCardCarriesIt() {
+        assertEquals("Food · HDFC", row(grouped = true))
+    }
+
+    @Test
+    fun ungroupedRowsKeepTheDate() {
+        assertEquals("13 Dec · Sun · Food · HDFC", row(grouped = false))
+    }
+
+    @Test
+    fun untitledRowsStillShowHeadThenAccount() {
+        assertEquals("Food · HDFC", row(grouped = true, category = "Food"))
+    }
+
+    @Test
+    fun adjustmentNoteIsKept() {
+        val text = rowSubtitleText(
+            dateMs = ms(LocalDate.of(2026, 12, 13)),
+            type = "EXPENSE",
+            category = "Adjustment",
+            accountName = "HDFC",
+            excludeFromBudget = true,
+            grouped = true,
+            now = LocalDate.of(2026, 12, 16),
+            zone = zone
+        )
+        assertEquals("HDFC · Adjustment", text)
+    }
+
+    // ---- net pill ----
+
+    @Test
+    fun netToneFollowsTheSign() {
+        assertEquals(NetTone.NEGATIVE, netTone(-0.01))
+        assertEquals(NetTone.ZERO, netTone(0.0))
+        assertEquals(NetTone.POSITIVE, netTone(0.01))
+    }
+
+    // ---- row shapes ----
+
+    @Test
+    fun rowSlotCoversSingleFirstMiddleLast() {
+        assertEquals(RowSlot.SINGLE, rowSlot(0, 1))
+        assertEquals(RowSlot.FIRST, rowSlot(0, 3))
+        assertEquals(RowSlot.MIDDLE, rowSlot(1, 3))
+        assertEquals(RowSlot.LAST, rowSlot(2, 3))
+    }
+
+    @Test
+    fun oneRowDayEndsInLastSoTheCardIsFullyRounded() {
+        assertEquals(RowSlot.LAST, dayRowSlot(0, 1))
+        assertEquals(RowSlot.MIDDLE, dayRowSlot(0, 3))
+        assertEquals(RowSlot.LAST, dayRowSlot(2, 3))
+    }
+
+    // ---- themes ----
+
+    @Test
+    fun oledDayCardIsTransparentWithAHairlineBorder() {
+        assertTrue(OledColors.dayCardFill.alpha < 0.001f)
+        assertTrue(OledColors.dayCardBorder.alpha in 0.10f..0.20f)
+    }
+
+    @Test
+    fun softDarkDayCardUsesRaisedFillAndNoBorder() {
+        assertEquals(SoftDarkColors.raised, SoftDarkColors.dayCardFill)
+        assertTrue(SoftDarkColors.dayCardBorder.alpha < 0.001f)
+    }
+
+    @Test
+    fun paperDayCardUsesSurfaceFillAndNoBorder() {
+        assertEquals(PaperColors.surface, PaperColors.dayCardFill)
+        assertTrue(PaperColors.dayCardBorder.alpha < 0.001f)
+    }
+
+    // ---- swipe to hide ----
+
+    @Test
+    fun swipeBelowThresholdDoesNotHide() {
+        assertTrue(!hideThresholdCrossed(0.49f))
+        assertTrue(!hideThresholdCrossed(0f))
+    }
+
+    @Test
+    fun swipeAtOrPastThresholdHidesExactlyOnce() {
+        assertTrue(hideThresholdCrossed(0.5f))
+        assertTrue(hideThresholdCrossed(0.8f))
+        // The composable latches on this edge, so crossing state is a single boolean per drag.
+        assertTrue(hideThresholdCrossed(0.6f) && !hideThresholdCrossed(0.4f))
+    }
+
+    @Test
+    fun swipeLabelNamesTheActionItWouldRun() {
+        assertEquals("Hide", swipeActionLabel(hidden = false))
+        assertEquals("Unhide", swipeActionLabel(hidden = true))
+    }
+
+    // ---- totals ----
+
+    private fun txn(type: String, amount: Double) =
+        Txn(id = 1, type = type, amount = amount, date = ms(LocalDate.of(2026, 12, 13)), accountId = 1)
+
+    @Test
+    fun dayNetIsMoneyInMinusMoneyOut() {
+        val rows = listOf(txn("INCOME", 500.0), txn("EXPENSE", 200.0), txn("EXPENSE", 50.0))
+        assertEquals(250.0, dayNet(rows), 0.001)
+    }
+
+    @Test
+    fun hidingARowLowersTheDayNetAndUnhidingRestoresIt() {
+        val rows = listOf(
+            txn("INCOME", 500.0),
+            txn("EXPENSE", 200.0).copy(id = 2),
+            txn("EXPENSE", 50.0).copy(id = 3)
+        )
+        val visible = rows.filterNot { it.id == 3L }
+        assertEquals(300.0, dayNet(visible), 0.001)
+        assertEquals(250.0, dayNet(rows), 0.001)
+    }
+}

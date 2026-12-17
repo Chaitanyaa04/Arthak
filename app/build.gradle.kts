@@ -6,10 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.mtracker.app"
+    namespace = "com.arthak.app"
     compileSdk = 34
 
     defaultConfig {
+        // Kept as the original app id so existing installs keep their data and still accept signed updates.
         applicationId = "com.mtracker.app"
         minSdk = 30
         targetSdk = 34

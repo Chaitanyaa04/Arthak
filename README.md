@@ -19,7 +19,7 @@ Release signing uses environment variables `KEYSTORE_FILE`, `KEYSTORE_PASSWORD`,
 Generate the keystore locally once and keep an offline backup:
 
 ```bash
-keytool -genkeypair -v -keystore release.jks -alias mtracker -keyalg RSA -keysize 2048 -validity 10000
+keytool -genkeypair -v -keystore release.jks -alias arthak -keyalg RSA -keysize 2048 -validity 10000
 base64 -w0 release.jks
 ```
 
@@ -51,7 +51,7 @@ Afterwards, the app checks GitHub daily and on resume. The update source is pinn
 Use this permanent link—it always opens the newest stable download without a GitHub login or GitHub page:
 
 ```text
-https://chaitanyaa04.github.io/M_Tracker/
+https://chaitanyaa04.github.io/Arthak/
 ```
 
 It is served from a public GitHub Pages site with a plain landing page, so chat apps and in-app browsers never land on a blank screen. The page links directly to `Arthak-latest.apk` and the checksums. The app also has **Settings → App & help → Share Arthak** to send the same link.

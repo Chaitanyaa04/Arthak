@@ -1,11 +1,11 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut android:shortcutId="add_expense" android:enabled="true" android:shortcutShortLabel="@string/sc_expense" android:shortcutLongLabel="@string/sc_expense">
-        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.mtracker.app" android:targetClass="com.mtracker.app.MainActivity">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.mtracker.app" android:targetClass="com.arthak.app.MainActivity">
             <extra android:name="x_type" android:value="EXPENSE" />
         </intent>
     </shortcut>
     <shortcut android:shortcutId="add_income" android:enabled="true" android:shortcutShortLabel="@string/sc_income" android:shortcutLongLabel="@string/sc_income">
-        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.mtracker.app" android:targetClass="com.mtracker.app.MainActivity">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.mtracker.app" android:targetClass="com.arthak.app.MainActivity">
             <extra android:name="x_type" android:value="INCOME" />
         </intent>
     </shortcut>
