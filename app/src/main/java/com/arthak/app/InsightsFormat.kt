@@ -147,6 +147,20 @@ internal fun dayRowSlot(index: Int, count: Int): RowSlot =
 /** Fraction of the row width a swipe must cross before releasing hides it. */
 internal const val HIDE_THRESHOLD = 0.5f
 
+private val RELATIVE_LABEL_SUFFIXES = listOf(
+    "Today", "Yesterday", "This week", "Last week", "This month", "Last month"
+)
+
+/**
+ * Where the muted relative suffix starts in a cash-flow row label, or -1 when there is none.
+ * Weekday text in "20 Nov · Wed" stays bright; only " · Today" / " · This week" fades.
+ */
+internal fun relativeLabelDot(label: String): Int =
+    RELATIVE_LABEL_SUFFIXES.firstNotNullOfOrNull { suffix ->
+        val tail = " · $suffix"
+        if (label.endsWith(tail)) label.length - tail.length else null
+    } ?: -1
+
 internal fun hideThresholdCrossed(progress: Float): Boolean = progress >= HIDE_THRESHOLD
 
 /** The one label the swipe panel and its accessibility action share. */

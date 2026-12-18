@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -378,7 +379,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
             },
             topBar = {
                 Row(
-                    Modifier.fillMaxWidth().background(L.bg).statusBarsPadding().padding(horizontal = 24.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth().background(L.bg).statusBarsPadding().padding(horizontal = 24.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -386,12 +387,14 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                         Spacer(Modifier.width(10.dp))
                         Cap(if (showSettings) "Settings" else TABS[tab], color = L.text)
                     }
-                    Icon(
-                        if (showSettings) Icons.Rounded.Close else Icons.Rounded.Tune, "Settings", tint = L.text,
-                        modifier = Modifier.size(24.dp).clickable {
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).tactile {
                             if (showSettings) { showSettings = false; settingsStart = "home" } else showSettings = true
-                        }
-                    )
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(if (showSettings) Icons.Rounded.Close else Icons.Rounded.Tune, "Settings", tint = L.text, modifier = Modifier.size(24.dp))
+                    }
                 }
             },
             bottomBar = { FloatingNav(tab, showSettings, { tab = it; showSettings = false; settingsStart = "home" }) { vm.newDraft() } }

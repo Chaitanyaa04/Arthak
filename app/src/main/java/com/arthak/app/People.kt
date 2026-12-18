@@ -42,6 +42,7 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
@@ -115,7 +116,7 @@ fun Avatar(name: String, file: String = "", size: Int = 44, selected: Boolean = 
         if (bmp != null) {
             Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop)
         } else {
-            Text(name.trim().take(1).uppercase(), color = tint, fontSize = (size * 0.42f).sp, fontWeight = FontWeight.Medium)
+            Text(name.trim().take(1).uppercase(Locale.ROOT), color = tint, fontSize = (size * 0.42f).sp, fontWeight = FontWeight.Medium)
         }
     }
 }

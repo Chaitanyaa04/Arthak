@@ -190,6 +190,50 @@ class InsightsFormatTest {
         assertEquals("Unhide", swipeActionLabel(hidden = true))
     }
 
+    // ---- cash-flow relative labels ----
+
+    @Test
+    fun weekdaySuffixIsNotTreatedAsARelativeLabel() {
+        // "20 Nov · Wed" has a separator, but the weekday must stay as bright as the date.
+        assertEquals(-1, relativeLabelDot("20 Nov · Wed"))
+    }
+
+    @Test
+    fun relativeSuffixAloneIsFadedAfterTheDateAndWeekday() {
+        val label = "20 Nov · Wed · Today"
+        assertEquals(label.length - " · Today".length, relativeLabelDot(label))
+        val yesterday = "19 Nov · Thu · Yesterday"
+        assertEquals(yesterday.length - " · Yesterday".length, relativeLabelDot(yesterday))
+    }
+
+    @Test
+    fun weekAndMonthRelativeSuffixesAreDetected() {
+        val week = "14 Nov - 20 Nov · This week"
+        assertEquals(week.length - " · This week".length, relativeLabelDot(week))
+        val month = "November 2026 · Last month"
+        assertEquals(month.length - " · Last month".length, relativeLabelDot(month))
+        assertEquals(-1, relativeLabelDot("November 2026"))
+    }
+
+    // ---- trend cumulative balance ----
+
+    @Test
+    fun trendSeriesWalksOldestToNewestWithoutDoubleCountingTheWindow() {
+        val zone = ZoneId.systemDefault()
+        val now = LocalDate.of(2026, 12, 18)
+        fun at(d: LocalDate, amount: Double, id: Long) =
+            Txn(id = id, type = "INCOME", amount = amount, date = d.atStartOfDay(zone).toInstant().toEpochMilli(), accountId = 1)
+        val rows = listOf(
+            at(now.minusDays(15), 100.0, 1), // before the 15-day window
+            at(now.minusDays(14), 10.0, 2),
+            at(now.minusDays(7), 20.0, 3),
+            at(now, 5.0, 4)
+        )
+        val series = trendSeries(rows, 15, now)
+        assertEquals(listOf("4 Dec", "11 Dec", "18 Dec"), series.map { it.first })
+        assertEquals(listOf(10.0, 30.0, 35.0), series.map { it.second })
+    }
+
     // ---- totals ----
 
     private fun txn(type: String, amount: Double) =

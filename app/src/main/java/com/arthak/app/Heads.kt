@@ -76,7 +76,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -210,7 +213,7 @@ fun HeadTile(
 fun HeadChoice(name: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier.clip(shape).clickable(onClick = onClick).padding(vertical = 6.dp),
+        modifier.clip(shape).semantics { this.selected = selected }.clickable(onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         HeadTile(name, 52.dp, emphasized = selected)
@@ -236,7 +239,7 @@ fun PinnedMore(onMore: () -> Unit, height: Dp = 48.dp) {
     val shape = RoundedCornerShape(14.dp)
     Box(
         Modifier.padding(start = 8.dp).width(46.dp).height(height).clip(shape)
-            .border(1.dp, L.border, shape).background(L.bg).clickable(onClick = onMore),
+            .border(1.dp, L.border, shape).background(L.bg).tactile(onMore),
         contentAlignment = Alignment.Center
     ) {
         Icon(Icons.Rounded.MoreHoriz, "All heads", tint = L.text, modifier = Modifier.size(20.dp))
@@ -305,7 +308,7 @@ fun QuickStrip(
                 Chip(quickTileLabel(t), selected = false, onLongClick = { onHold(t) }, onClick = { onPick(t) })
             }
         }
-        PinnedMore(onManage, height = 34.dp)
+        PinnedMore(onManage, height = 44.dp)
     }
 }
 
@@ -393,7 +396,9 @@ fun EntryTypeSwitch(
                 Modifier.weight(1f).clip(tabShape)
                     .background(if (on) tint.copy(alpha = 0.20f) else Color.Transparent)
                     .border(if (on) 1.dp else 0.dp, if (on) tint.copy(alpha = 0.65f) else Color.Transparent, tabShape)
-                    .clickable { onSelect(key) }
+                    .semantics { this.selected = on }
+                    .tactile { onSelect(key) }
+                    .heightIn(min = 40.dp)
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
@@ -505,18 +510,30 @@ fun HeadsSheet(
                                 "Nothing saved yet",
                                 color = L.muted, fontSize = 12.sp, modifier = Modifier.weight(1f)
                             )
-                            PinnedMore(onManageQuick, height = 34.dp)
+                            PinnedMore(onManageQuick, height = 44.dp)
                         }
                     } else QuickStrip(quickForKind, onQuickAdd, onManageQuick, onQuickHold)
                 }
             }
             if (searchOpen) CompactSearch(q, { q = it }, "Search heads", true, { searchOpen = it }, autoFocus = autoFocusSearch)
         }
+        // Fixed per screen so type switches never resize the tray, but short phones keep
+        // the grid and the header together instead of pushing content off-screen.
+        val maxGrid = if (showQuick) 344f else 420f
+        val gridHeight = minOf(maxGrid, (LocalConfiguration.current.screenHeightDp * 0.52f).coerceAtLeast(180f)).dp
         LazyVerticalGrid(
-            GridCells.Fixed(4), Modifier.fillMaxWidth().height(if (showQuick) 344.dp else 420.dp),   // fixed so type switches never resize the tray
+            GridCells.Fixed(4), Modifier.fillMaxWidth().height(gridHeight),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            if (ordered.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+                    Text(
+                        if (q.isBlank()) "No heads yet. Add one with +." else "No heads match “${q.trim()}”.",
+                        color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(8.dp, 16.dp)
+                    )
+                }
+            }
             if (q.isBlank() && popular.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "hp") { Cap("Most used", Modifier.padding(8.dp, 12.dp, 8.dp, 2.dp), color = L.text) }
                 items(popular, key = { "p$it" }) { n -> HeadChoice(n, n == selected) { onPick(n, kind) } }
@@ -559,7 +576,7 @@ fun QuickPickSheet(
 ) {
     var q by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
-    val picked = remember {
+    val picked = remember(choices, selected) {
         val known = choices.mapTo(HashSet()) { it.id }
         mutableStateListOf<Long>().apply { addAll(selected.filter { it in known }.distinct().take(QUICK_TILE_LIMIT)) }
     }
@@ -610,7 +627,7 @@ fun QuickPickSheet(
                 listItems(shown, key = { it.id }) { t ->
                     val on = t.id in picked
                     Row(
-                        Modifier.fillMaxWidth().clickable {
+                        Modifier.fillMaxWidth().semantics { this.selected = on }.clickable {
                             if (on) picked.remove(t.id)
                             else if (picked.size < QUICK_TILE_LIMIT) picked.add(t.id)
                         }.padding(horizontal = 24.dp, vertical = 11.dp),
@@ -641,10 +658,12 @@ fun QuickPickSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${picked.size} of $QUICK_TILE_LIMIT", color = L.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     if (picked.isNotEmpty()) {
-                        Text("Clear", color = L.muted, fontSize = 13.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { picked.clear() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp))
+                                .tactile { picked.clear() }.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text("Clear", color = L.muted, fontSize = 13.sp) }
+                        Spacer(Modifier.width(6.dp))
                     }
                     MonoButton("Done", { onSave(picked.toList(), saveNow) }, Modifier.width(120.dp))
                 }
@@ -689,6 +708,7 @@ fun NewHeadDialog(defaultKind: String, onCreate: (String, String, String) -> Uni
                             Box(
                                 Modifier.size(44.dp).clip(shape)
                                     .border(if (k == key) 2.dp else 1.dp, if (k == key) L.text else L.border, shape)
+                                    .semantics { this.selected = k == key }
                                     .tactile { icon = k },
                                 contentAlignment = Alignment.Center
                             ) { Icon(v, null, tint = L.text, modifier = Modifier.size(22.dp)) }
@@ -699,7 +719,9 @@ fun NewHeadDialog(defaultKind: String, onCreate: (String, String, String) -> Uni
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             MonoButton("Cancel", onDismiss, Modifier.weight(1f), filled = false)
-            MonoButton("Add head", { if (name.isNotBlank()) onCreate(name.trim(), kind, key) },
+            // Pass the chosen icon, not the guessed preview, so an untouched head keeps
+            // following its name later instead of freezing the suggestion.
+            MonoButton("Add head", { if (name.isNotBlank()) onCreate(name.trim(), kind, icon) },
                 Modifier.weight(1f), enabled = name.isNotBlank())
         }
     }

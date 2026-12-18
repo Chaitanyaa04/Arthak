@@ -490,7 +490,7 @@ fun DaySummaryRow(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                weekday.uppercase(), color = if (isToday) L.accent else L.muted,
+                weekday.uppercase(Locale.ROOT), color = if (isToday) L.accent else L.muted,
                 fontSize = 8.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.8.sp
             )
             Text(

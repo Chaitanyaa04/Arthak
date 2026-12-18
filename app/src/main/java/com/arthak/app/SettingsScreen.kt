@@ -199,17 +199,6 @@ private fun NavRow(title: String, sub: String? = null, icon: ImageVector, last: 
     }
 }
 
-/** Compact icon action with an accessible label, used where words made rows too wide. */
-@Composable
-private fun MiniIcon(icon: ImageVector, label: String, tint: Color = L.text, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(9.dp)
-    Box(
-        Modifier.size(30.dp).clip(shape).border(1.dp, L.border, shape).background(L.surface)
-            .tactile(onClick),
-        contentAlignment = Alignment.Center
-    ) { Icon(icon, label, tint = tint, modifier = Modifier.size(16.dp)) }
-}
-
 @Composable
 private fun SettingsHome(go: (String) -> Unit) {
     val ctx = LocalContext.current
@@ -280,25 +269,25 @@ private fun InsightsPage(vm: MainViewModel, onBack: () -> Unit) {
             val shown = !raw.startsWith("-")
             item(key = key) {
                 Column {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            Modifier.size(32.dp).clip(CircleShape).background(L.surface)
-                                .then(if (index > 0) Modifier.clickable { p.moveInsight(key, -1) } else Modifier),
+                            Modifier.size(40.dp).clip(CircleShape).background(L.surface)
+                                .then(if (index > 0) Modifier.tactile { p.moveInsight(key, -1) } else Modifier),
                             contentAlignment = Alignment.Center
                         ) { Icon(Icons.Rounded.KeyboardArrowUp, "Move up", tint = if (index > 0) L.muted else L.border, modifier = Modifier.size(18.dp)) }
                         Box(
-                            Modifier.size(32.dp).clip(CircleShape).background(L.surface)
-                                .then(if (index < order.lastIndex) Modifier.clickable { p.moveInsight(key, 1) } else Modifier),
+                            Modifier.size(40.dp).clip(CircleShape).background(L.surface)
+                                .then(if (index < order.lastIndex) Modifier.tactile { p.moveInsight(key, 1) } else Modifier),
                             contentAlignment = Alignment.Center
                         ) { Icon(Icons.Rounded.KeyboardArrowDown, "Move down", tint = if (index < order.lastIndex) L.muted else L.border, modifier = Modifier.size(18.dp)) }
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(insightSectionLabel(key), color = if (shown) L.text else L.muted, fontSize = 15.sp, maxLines = 1)
                             Cap(if (shown) "Shown" else "Hidden", color = L.muted)
                         }
                         Box(
-                            Modifier.size(34.dp).clip(CircleShape).background(L.surface)
-                                .clickable { p.setInsightEnabled(key, !shown) },
+                            Modifier.size(40.dp).clip(CircleShape).background(L.surface)
+                                .tactile { p.setInsightEnabled(key, !shown) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -531,11 +520,17 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                                 Text(label, color = L.text, fontSize = 15.sp, maxLines = 1)
                                 Text(
                                     accText, color = L.muted, fontSize = 12.sp,
-                                    modifier = Modifier.clickable { editingPkg = pkg }
+                                    modifier = Modifier.fillMaxWidth().clickable { editingPkg = pkg }.padding(vertical = 4.dp)
                                 )
                             }
-                            Icon(Icons.Rounded.Close, "Remove", tint = L.muted,
-                                modifier = Modifier.size(22.dp).clickable { p.setWatched(pkg, false); MonitorController.sync(ctx) })
+                            Box(
+                                Modifier.size(40.dp).clip(CircleShape).tactile {
+                                    p.setWatched(pkg, false); MonitorController.sync(ctx)
+                                },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Close, "Remove $label", tint = L.muted, modifier = Modifier.size(18.dp))
+                            }
                         }
                         if (i < pkgs.lastIndex) Hairline(Modifier.padding(start = 72.dp))
                     }
@@ -735,9 +730,9 @@ private fun CategoriesPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: (
         }
         items(order, key = { it.kind + "/" + it.name }) { c ->
             Column {
-                Row(Modifier.fillMaxWidth().padding(14.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(30.dp, 52.dp).clip(RoundedCornerShape(10.dp)).background(L.surface)
+                        Modifier.size(32.dp, 52.dp).clip(RoundedCornerShape(10.dp)).background(L.surface)
                             .pointerInput(c.name, c.kind, order) {
                                 var total = 0f
                                 detectDragGestures(
@@ -754,31 +749,31 @@ private fun CategoriesPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: (
                             },
                         contentAlignment = Alignment.Center
                     ) { Cap("≡", color = L.muted) }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     HeadTile(c.name, 38.dp, stored = c.icon.ifEmpty { null })
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.name, color = if (c.hidden) L.muted else L.text, fontSize = 15.sp, maxLines = 1)
                         Cap(if (c.hidden) "${c.kind} · hidden" else c.kind, color = L.muted)
                     }
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(L.surface).clickable { renaming = c },
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(L.surface).tactile { renaming = c },
                         contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.Edit, "Rename head", tint = L.muted, modifier = Modifier.size(17.dp))
                     }
-                    Spacer(Modifier.width(4.dp))
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(L.surface).clickable { iconFor = c },
+                    Spacer(Modifier.width(2.dp))
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(L.surface).tactile { iconFor = c },
                         contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.Star, "Change icon", tint = L.muted, modifier = Modifier.size(17.dp))
                     }
-                    Spacer(Modifier.width(4.dp))
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(L.surface)
-                        .clickable { vm.setHeadHidden(c, !c.hidden, onMsg) }, contentAlignment = Alignment.Center) {
+                    Spacer(Modifier.width(2.dp))
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(L.surface)
+                        .tactile { vm.setHeadHidden(c, !c.hidden, onMsg) }, contentAlignment = Alignment.Center) {
                         Icon(if (c.hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                             contentDescription = if (c.hidden) "Show head" else "Hide head",
                             tint = L.muted, modifier = Modifier.size(17.dp))
                     }
-                    Spacer(Modifier.width(4.dp))
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(L.surface).clickable { deleting = c },
+                    Spacer(Modifier.width(2.dp))
+                    Box(Modifier.size(40.dp).clip(CircleShape).background(L.surface).tactile { deleting = c },
                         contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.Delete, "Delete head", tint = L.red, modifier = Modifier.size(17.dp))
                     }
@@ -907,21 +902,25 @@ private fun EntryFormPage(vm: MainViewModel, onBack: () -> Unit) {
                         },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("−", color = L.accent, fontSize = 20.sp,
-                        modifier = Modifier.size(34.dp, 40.dp).clickable {
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).tactile {
                             vm.prefs.setEntryLayout(type, EntryForm.setDivider(layout, divider - 1))
-                        })
-                    Spacer(Modifier.width(8.dp))
+                        },
+                        contentAlignment = Alignment.Center
+                    ) { Text("−", color = L.accent, fontSize = 20.sp) }
+                    Spacer(Modifier.width(6.dp))
                     Box(Modifier.weight(1f).height(1.dp).background(L.accent.copy(alpha = 0.5f)))
                     Spacer(Modifier.width(6.dp))
                     Cap("More details", color = L.accent)
                     Spacer(Modifier.width(6.dp))
                     Box(Modifier.weight(1f).height(1.dp).background(L.accent.copy(alpha = 0.5f)))
-                    Spacer(Modifier.width(8.dp))
-                    Text("+", color = L.accent, fontSize = 20.sp,
-                        modifier = Modifier.size(34.dp, 40.dp).clickable {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape).tactile {
                             vm.prefs.setEntryLayout(type, EntryForm.setDivider(layout, divider + 1))
-                        })
+                        },
+                        contentAlignment = Alignment.Center
+                    ) { Text("+", color = L.accent, fontSize = 20.sp) }
                 }
             } else {
                 val hidden = EntryForm.placement(layout, key) == EntryPlacement.HIDE
@@ -949,9 +948,9 @@ private fun EntryFormPage(vm: MainViewModel, onBack: () -> Unit) {
                         if (hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                         contentDescription = if (hidden) "Show ${EntryForm.label(key)}" else "Hide ${EntryForm.label(key)}",
                         tint = if (hidden) L.muted else L.accent,
-                        modifier = Modifier.size(34.dp).clip(CircleShape)
-                            .clickable { vm.prefs.setEntryLayout(type, EntryForm.toggleHide(layout, key)) }
-                            .padding(7.dp)
+                        modifier = Modifier.size(40.dp).clip(CircleShape)
+                            .tactile { vm.prefs.setEntryLayout(type, EntryForm.toggleHide(layout, key)) }
+                            .padding(10.dp)
                     )
                 }
                 Hairline(Modifier.padding(start = 62.dp))
@@ -976,7 +975,7 @@ private fun RecurringPage(vm: MainViewModel, onConfirm: (String, () -> Unit) -> 
         items(recs, key = { "r${it.id}" }) { r ->
             val paused = r.pausedUntil > today()
             Column {
-                Row(Modifier.fillMaxWidth().padding(24.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 11.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(r.merchant.ifBlank { r.category }, color = L.text, fontSize = 15.sp)
                         Num(
@@ -985,21 +984,30 @@ private fun RecurringPage(vm: MainViewModel, onConfirm: (String, () -> Unit) -> 
                             size = 12.sp, color = if (paused) L.accent else L.muted
                         )
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Icon(
-                        if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        contentDescription = if (paused) "Resume repeat" else "Pause repeat",
-                        tint = if (paused) L.accent else L.muted,
-                        modifier = Modifier.size(20.dp).clickable {
-                            if (paused) resuming = r else pausing = r
-                        }
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Icon(Icons.Rounded.Delete, contentDescription = "Stop repeat", tint = L.red,
-                        modifier = Modifier.size(18.dp).clickable {
-                            if (vm.prefs.lockEnabled.value) onConfirm("Delete repeating transaction") { vm.deleteRecurring(r.id) }
-                            else confirmingDelete = r
-                        })
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape)
+                            .tactile { if (paused) resuming = r else pausing = r },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = if (paused) "Resume repeat" else "Pause repeat",
+                            tint = if (paused) L.accent else L.muted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Box(
+                        Modifier.size(44.dp).clip(CircleShape)
+                            .tactile {
+                                if (vm.prefs.lockEnabled.value) onConfirm("Delete repeating transaction") { vm.deleteRecurring(r.id) }
+                                else confirmingDelete = r
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Stop repeat", tint = L.red,
+                            modifier = Modifier.size(18.dp))
+                    }
                 }
                 Hairline()
             }
@@ -1256,14 +1264,14 @@ private fun RecycleBinPage(
                     CapInfo("Deleted transactions", "Swiped or account-removed entries stay here for 30 days, then clear automatically on this phone.",
                         Modifier.weight(1f), color = L.text)
                     if (deleted.isNotEmpty()) Cap("Delete all forever",
-                        Modifier.clickable {
+                        Modifier.clip(RoundedCornerShape(10.dp)).clickable {
                             confirmOrAsk(
                                 "Delete everything in the recycle bin?",
                                 "Every transaction in the recycle bin will be permanently removed. This cannot be undone."
                             ) {
                                 vm.deleteAllDeletedForever { n -> onMsg("$n deleted forever") }
                             }
-                        }.padding(8.dp), color = L.red)
+                        }.padding(horizontal = 10.dp, vertical = 12.dp), color = L.red)
                 }
             }
             Hairline()
@@ -1281,7 +1289,7 @@ private fun RecycleBinPage(
                             size = 12.sp, color = L.muted)
                     }
                     Cap(if (isSplit) "Restore split" else "Restore",
-                        Modifier.clickable {
+                        Modifier.clip(RoundedCornerShape(10.dp)).clickable {
                             onConfirm(if (isSplit) "Restore split" else "Restore transaction") {
                                 vm.restoreDeleted(d) { restored ->
                                     onMsg(
@@ -1293,9 +1301,9 @@ private fun RecycleBinPage(
                                     )
                                 }
                             }
-                        }.padding(8.dp), color = L.green)
+                        }.padding(horizontal = 8.dp, vertical = 12.dp), color = L.green)
                     Cap(if (isSplit) "Delete split" else "Delete",
-                        Modifier.clickable {
+                        Modifier.clip(RoundedCornerShape(10.dp)).clickable {
                             val title = if (isSplit) "Delete split forever" else "Delete forever"
                             val body = if (isSplit) "Every row in this split will be permanently removed. This cannot be undone."
                             else "This transaction will be permanently removed. This cannot be undone."
@@ -1303,7 +1311,7 @@ private fun RecycleBinPage(
                                 vm.deleteDeletedForever(d.id)
                                 onMsg(if (isSplit) "Split deleted forever" else "Deleted forever")
                             }
-                        }.padding(8.dp), color = L.red)
+                        }.padding(horizontal = 8.dp, vertical = 12.dp), color = L.red)
                 }
                 Hairline(Modifier.padding(start = 24.dp))
             }

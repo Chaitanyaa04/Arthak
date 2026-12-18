@@ -70,24 +70,28 @@ private data class CashBucket(val label: String, val from: Long, val to: Long, v
 private enum class DrillKind { TRANSACTIONS, DAILY_AVERAGE, BIGGEST_DAY, WEEKLY_RHYTHM }
 private data class DrillRequest(
     val kind: DrillKind, val title: String, val subtitle: String, val from: Long, val to: Long,
-    val head: String? = null, val merchant: String? = null, val tag: String? = null, val day: Long? = null
+    val head: String? = null, val merchant: String? = null, val tag: String? = null, val day: Long? = null,
+    /** Cash-flow rows exclude adjustments, so their drill-down must use the same rule. */
+    val includeAdjustments: Boolean = true
 )
 
 fun trendSeries(txns: List<Txn>, days: Int, now: LocalDate = LocalDate.now()): List<Pair<String, Double>> {
     if (days <= 0) return emptyList()
-    val window = txns.filter { it.date >= dayMillis(now.minusDays((days - 1).toLong())) }
-    val byDate = window.groupBy { it.date }
-    var balance = 0.0
-    for (i in days downTo 1) balance += byDate[dayMillis(now.minusDays(i.toLong()))]?.sumOf { it.accountDelta() } ?: 0.0
+    val start = now.minusDays((days - 1).toLong())
+    val byDate = txns.filter { it.date >= dayMillis(start) }.groupBy { it.date }
     val anchor = (days - 1) / 7 * 7
+    val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+    var balance = 0.0
+    var cursor = start
+    // Points are oldest to newest. Walk every day once so the line is the running balance at
+    // each tick; the previous version pre-added the whole window and then added it again.
     return (anchor downTo 0 step 7).map { ago ->
         val d = now.minusDays(ago.toLong())
-        val prev = d.minusDays(6)
-        for (i in 7 downTo 1) {
-            val day = d.minusDays(i.toLong())
-            if (!day.isBefore(prev)) balance += byDate[dayMillis(day)]?.sumOf { it.accountDelta() } ?: 0.0
+        while (!cursor.isAfter(d)) {
+            balance += byDate[dayMillis(cursor)]?.sumOf { it.accountDelta() } ?: 0.0
+            cursor = cursor.plusDays(1)
         }
-        DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH).format(d) to balance
+        fmt.format(d) to balance
     }
 }
 
@@ -295,7 +299,10 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             when (section) {
                 "cashflow" -> item {
                     CashFlow(visibleTxns, flowMode, { flowMode = it }) { b ->
-                        drill = DrillRequest(DrillKind.TRANSACTIONS, b.label, rangeText(b.from, b.to), b.from, b.to)
+                        drill = DrillRequest(
+                            DrillKind.TRANSACTIONS, b.label, rangeText(b.from, b.to), b.from, b.to,
+                            includeAdjustments = false
+                        )
                     }
                 }
                 "cards" -> item {
@@ -615,9 +622,17 @@ private fun WeeklyRhythm(ex: List<Txn>, offset: Int, onOffset: (Int) -> Unit, on
                 )
                 Text(cashWeekLabel(start, end.plusDays(1), today), color = L.muted, fontSize = 11.sp)
             }
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous week", tint = L.muted, modifier = Modifier.size(20.dp).tactile { onOffset(offset - 1) })
-            Spacer(Modifier.width(10.dp))
-            Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next week", tint = if (offset < 0) L.muted else L.border, modifier = Modifier.size(20.dp).then(if (offset < 0) Modifier.tactile { onOffset(offset + 1) } else Modifier))
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).tactile { onOffset(offset - 1) },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous week", tint = L.muted, modifier = Modifier.size(20.dp)) }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).then(
+                    if (offset < 0) Modifier.tactile { onOffset(offset + 1) } else Modifier
+                ),
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next week", tint = if (offset < 0) L.muted else L.border, modifier = Modifier.size(20.dp)) }
         }
         Hairline()
         Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
@@ -706,7 +721,7 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // The dates and weekday stay bright; only "· Today / · This week" is faded.
-                val cut = row.label.lastIndexOf(" · ")
+                val cut = relativeLabelDot(row.label)
                 Text(
                     buildAnnotatedString {
                         if (cut < 0) append(row.label)
@@ -728,16 +743,16 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, String>, people: Map<Long, String>, vm: MainViewModel, onDismiss: () -> Unit) {
-    var sort by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf("NEWEST") }
-    var selectedFlows by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(listOf<String>()) }
-    var selectedAccounts by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(listOf<Long>()) }
-    var selectedHeads by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(listOf<String>()) }
-    var selectedMerchants by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(listOf<String>()) }
+    var sort by rememberSaveable(request.title, request.from, request.to, request.kind.name, request.includeAdjustments) { mutableStateOf("NEWEST") }
+    var selectedFlows by rememberSaveable(request.title, request.from, request.to, request.kind.name, request.includeAdjustments) { mutableStateOf(listOf<String>()) }
+    var selectedAccounts by rememberSaveable(request.title, request.from, request.to, request.kind.name, request.includeAdjustments) { mutableStateOf(listOf<Long>()) }
+    var selectedHeads by rememberSaveable(request.title, request.from, request.to, request.kind.name, request.includeAdjustments) { mutableStateOf(listOf<String>()) }
+    var selectedMerchants by rememberSaveable(request.title, request.from, request.to, request.kind.name, request.includeAdjustments) { mutableStateOf(listOf<String>()) }
 
     val base = remember(txns, request) {
         txns.filter { inRange(it.date, request.from, request.to) }.filter { t ->
             if (request.kind == DrillKind.WEEKLY_RHYTHM) return@filter isSpendTxn(t)
-            isSpendTxn(t) || isIncomeTxn(t) || isAdjustmentTxn(t)
+            isSpendTxn(t) || isIncomeTxn(t) || (request.includeAdjustments && isAdjustmentTxn(t))
         }
     }
     val accounts = remember(base, names) { base.map { it.accountId }.distinct().mapNotNull { id -> names[id]?.let { id to it } }.sortedBy { it.second } }
@@ -799,7 +814,8 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
                     onToggleMerchant = { m -> selectedMerchants = if (m in selectedMerchants) selectedMerchants - m else selectedMerchants + m },
                     selectedFlows = selectedFlows,
                     onToggleFlow = { f -> selectedFlows = if (f in selectedFlows) selectedFlows - f else selectedFlows + f },
-                    lockHead = request.head != null, lockMerchant = request.merchant != null
+                    lockHead = request.head != null, lockMerchant = request.merchant != null,
+                    allowAdjustments = request.includeAdjustments
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -902,6 +918,7 @@ private fun DrillFilters(
     onToggleFlow: (String) -> Unit,
     lockHead: Boolean,
     lockMerchant: Boolean,
+    allowAdjustments: Boolean = true,
 ) {
     var sortOpen by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
@@ -971,16 +988,18 @@ private fun DrillFilters(
                             FilterKind.MERCHANT -> merchants.forEach { m ->
                                 DrillMenuOption(label = m, selected = m in selectedMerchants) { onToggleMerchant(m) }
                             }
-                            FilterKind.FLOW -> DRILL_FLOW_OPTIONS.forEach { (key, label) ->
-                                DrillMenuOption(label = label, selected = key in selectedFlows) { onToggleFlow(key) }
-                            }
+                            FilterKind.FLOW -> DRILL_FLOW_OPTIONS
+                                .filter { allowAdjustments || it.first != "ADJ" }
+                                .forEach { (key, label) ->
+                                    DrillMenuOption(label = label, selected = key in selectedFlows) { onToggleFlow(key) }
+                                }
                         }
                     }
                     // Frozen footer: stays visible while the options above scroll.
                     Box(Modifier.fillMaxWidth().height(1.dp).background(L.border.copy(alpha = 0.4f)))
                     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(
-                            Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable {
                                 when (kind) {
                                     FilterKind.ACCOUNT -> selectedAccounts.toList().forEach(onToggleAccount)
                                     FilterKind.HEAD -> selectedHeads.toList().forEach(onToggleHead)
@@ -996,14 +1015,11 @@ private fun DrillFilters(
                             Text("Delete filter", color = L.red, fontSize = 13.sp)
                         }
                         Spacer(Modifier.weight(1f))
-                        Text(
-                            "Done",
-                            color = L.text,
-                            fontSize = 13.sp,
-                            modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                                .clickable { filterOpen = false }
-                                .padding(horizontal = 14.dp, vertical = 11.dp)
-                        )
+                        Box(
+                            Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                                .tactile { filterOpen = false }.padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text("Done", color = L.text, fontSize = 13.sp) }
                     }
                 }
             }
@@ -1051,7 +1067,10 @@ private fun DrillMenuHeader(title: String, showBack: Boolean = false, onBack: ()
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (showBack) {
-            Box(Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onBack).padding(6.dp)) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(50)).tactile(onBack),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = L.muted, modifier = Modifier.size(16.dp))
             }
             Spacer(Modifier.width(4.dp))
@@ -1063,7 +1082,7 @@ private fun DrillMenuHeader(title: String, showBack: Boolean = false, onBack: ()
 @Composable
 private fun DrillMenuDimension(label: String, count: Int, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, color = L.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -1075,7 +1094,7 @@ private fun DrillMenuDimension(label: String, count: Int, onClick: () -> Unit) {
 @Composable
 private fun DrillMenuOption(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, color = L.text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))

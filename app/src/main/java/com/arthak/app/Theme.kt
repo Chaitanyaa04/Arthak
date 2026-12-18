@@ -69,7 +69,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
@@ -163,10 +165,15 @@ fun LedgerTheme(mode: String, content: @Composable () -> Unit) {
 val LocalNegParen = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 // ---------- formatting ----------
+private val MONEY_FORMAT = ThreadLocal.withInitial {
+    NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
+        minimumFractionDigits = 2
+        maximumFractionDigits = 2
+    }
+}
+
 fun fmtMoney(v: Double, parenNeg: Boolean = false): String {
-    val f = NumberFormat.getNumberInstance(Locale("en", "IN"))
-    f.minimumFractionDigits = 2; f.maximumFractionDigits = 2
-    val absStr = "₹" + f.format(abs(v))
+    val absStr = "₹" + MONEY_FORMAT.get()!!.format(abs(v))
     return when {
         v >= -0.004 -> absStr
         parenNeg -> "($absStr)"
@@ -181,7 +188,7 @@ fun inrS(v: Double): String = fmtMoney(v, LocalNegParen.current)
 /** Understated uppercase tracked label. */
 @Composable
 fun Cap(t: String, modifier: Modifier = Modifier, color: Color = L.muted) =
-    Text(t.uppercase(), modifier, color = color,
+    Text(t.uppercase(Locale.ROOT), modifier, color = color,
         style = TextStyle(fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
 
 /** Any number/amount: tabular figures. */
@@ -194,7 +201,7 @@ fun Num(t: String, modifier: Modifier = Modifier, size: TextUnit = 15.sp, color:
 fun InfoTip(text: String, points: List<String> = emptyList(), modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(
-        modifier.size(22.dp).clip(CircleShape).tactile { open = true },
+        modifier.size(36.dp).clip(CircleShape).tactile { open = true },
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -259,7 +266,7 @@ fun DayDivider(modifier: Modifier = Modifier) =
 fun DayNetColumn(net: Double, paren: Boolean, caption: String = "Day net") {
     Column(Modifier.width(92.dp), horizontalAlignment = Alignment.End) {
         Text(
-            caption.uppercase(), color = L.muted.copy(alpha = 0.8f), fontSize = 9.sp,
+            caption.uppercase(Locale.ROOT), color = L.muted.copy(alpha = 0.8f), fontSize = 9.sp,
             fontWeight = FontWeight.Medium, letterSpacing = 1.0.sp
         )
         Spacer(Modifier.height(2.dp))
@@ -328,13 +335,14 @@ fun MonoButton(
     val shape = RoundedCornerShape(14.dp)
     val base = if (danger) L.red else L.accent
     Box(
-        modifier.tactile(if (enabled) onClick else ({})).clip(shape)
+        modifier.then(if (enabled) Modifier.tactile(onClick) else Modifier.semantics { disabled() }).clip(shape)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .then(if (filled) Modifier.background(base) else Modifier.border(1.dp, if (danger) L.red else L.border, shape).background(L.surface))
+            .heightIn(min = 44.dp)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(t.uppercase(), color = if (filled) L.onAccent else if (danger) L.red else L.text,
+        Text(t.uppercase(Locale.ROOT), color = if (filled) L.onAccent else if (danger) L.red else L.text,
             style = TextStyle(fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium))
     }
 }
@@ -353,6 +361,7 @@ fun Chip(
     val shape = RoundedCornerShape(10.dp)
     val haptic = LocalHapticFeedback.current
     val allowHaptic = LocalHaptics.current
+    val isSelected = selected
     val gesture = if (onLongClick != null) {
         Modifier.combinedClickable(
             onClick = onClick,
@@ -363,7 +372,8 @@ fun Chip(
         )
     } else Modifier.tactile(onClick)
     Box(
-        Modifier.height(if (tall) 48.dp else 34.dp).clip(shape)
+        Modifier.height(if (tall) 48.dp else 40.dp).clip(shape)
+            .semantics { this.selected = isSelected }
             .then(
                 if (selected) Modifier
                     .background(L.accent.copy(alpha = 0.14f))
@@ -422,8 +432,8 @@ fun SheetHeader(
             Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = L.red)
         }
         Box(
-            Modifier.size(36.dp).clip(CircleShape).background(L.bg).border(1.dp, L.border, CircleShape)
-                .clickable(onClick = onDismiss), contentAlignment = Alignment.Center
+            Modifier.size(44.dp).clip(CircleShape).background(L.bg).border(1.dp, L.border, CircleShape)
+                .tactile(onClick = onDismiss), contentAlignment = Alignment.Center
         ) { Icon(Icons.Rounded.Close, "Close", tint = L.text, modifier = Modifier.size(18.dp)) }
     }
 }
@@ -464,7 +474,7 @@ fun SegmentedChoice(
         targetWidth, tween(240, easing = FastOutSlowInEasing), label = "segmentWidth"
     )
     Box(
-        modifier.clip(shape).height(36.dp).background(L.bg)
+        modifier.clip(shape).height(44.dp).background(L.bg)
             .border(1.dp, L.border.copy(alpha = 0.85f), shape).padding(3.dp)
     ) {
         // Sits behind the labels and glides to the active segment.
@@ -477,7 +487,7 @@ fun SegmentedChoice(
                 )
             }
         }
-        Row(Modifier.fillMaxHeight().then(if (fill) Modifier.fillMaxWidth() else Modifier)) {
+        Row(Modifier.fillMaxHeight().then(if (fill) Modifier.fillMaxWidth() else Modifier).selectableGroup()) {
             labels.forEachIndexed { i, label ->
                 val active = i == selected
                 val tint by animateColorAsState(
@@ -488,6 +498,7 @@ fun SegmentedChoice(
                         .fillMaxHeight()
                         .clip(inner)
                         .onSizeChanged { widths[i] = it.width }
+                        .semantics { this.selected = active }
                         .tactile { onSelect(i) }
                         .padding(horizontal = if (compact) 9.dp else 12.dp),
                     contentAlignment = Alignment.Center
@@ -525,7 +536,7 @@ fun UnderlineTabs(
         active * segPx, tween(240, easing = FastOutSlowInEasing), label = "tabX"
     )
     Column(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().height(36.dp).selectableGroup()) {
+        Row(Modifier.fillMaxWidth().height(44.dp).selectableGroup()) {
             labels.forEachIndexed { i, label ->
                 val on = i == active
                 Box(
@@ -585,7 +596,7 @@ fun SectionBand(
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    label.uppercase(), color = L.text, fontSize = 11.sp,
+                    label.uppercase(Locale.ROOT), color = L.text, fontSize = 11.sp,
                     fontWeight = FontWeight.Medium, letterSpacing = 1.3.sp
                 )
                 if (detail != null) {
@@ -968,7 +979,7 @@ fun CompactSearch(
 ) {
     if (!expanded) {
         Box(
-            modifier.size(34.dp).clip(CircleShape).clickable { onExpanded(true) },
+            modifier.size(44.dp).clip(CircleShape).tactile { onExpanded(true) },
             contentAlignment = Alignment.Center
         ) { Icon(Icons.Rounded.Search, contentDescription = "Search", tint = L.muted, modifier = Modifier.size(19.dp)) }
     } else {
@@ -976,8 +987,8 @@ fun CompactSearch(
             Box(Modifier.weight(1f)) { Field(placeholder, query, onQuery, autoFocus = autoFocus) }
             Spacer(Modifier.width(8.dp))
             Box(
-                Modifier.size(30.dp).clip(CircleShape).background(L.bg).border(1.dp, L.border, CircleShape)
-                    .clickable { onQuery(""); onExpanded(false) },
+                Modifier.size(44.dp).clip(CircleShape).background(L.bg).border(1.dp, L.border, CircleShape)
+                    .tactile { onQuery(""); onExpanded(false) },
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Rounded.Close, "Close search", tint = L.muted, modifier = Modifier.size(16.dp)) }
         }
