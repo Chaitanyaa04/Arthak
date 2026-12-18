@@ -385,6 +385,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
     val p = vm.prefs
     val remindersOn by p.remindersEnabled.collectAsState()
     val mode by p.reminderMode.collectAsState()
+    val monitorFallback by p.monitorFallback.collectAsState()
     val dwell by p.dwellSec.collectAsState()
     val cooldown by p.cooldownSec.collectAsState()
     val watch by p.watchApps.collectAsState()
@@ -411,6 +412,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
         !remindersOn -> "Off"
         !usageOk -> "Needs usage access"
         !notifOk -> "Allow notifications"
+        mode == "INSTANT" && monitorFallback -> "On · Quiet fallback (instant unavailable)"
         mode == "INSTANT" -> "On · Instant · $appCount"
         else -> "On · Quiet · $appCount"
     }
@@ -435,10 +437,16 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                         }
                         Text(
                             status,
-                            color = if (remindersOn && usageOk && notifOk) L.green else L.muted,
+                            color = if (remindersOn && usageOk && notifOk && !(mode == "INSTANT" && monitorFallback)) L.green else L.muted,
                             fontSize = 12.sp
                         )
                     }
+                }
+                if (remindersOn && mode == "INSTANT" && monitorFallback) {
+                    Text(
+                        "Instant monitoring could not start on this phone. Arthak is checking about every 15 minutes instead.",
+                        color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
+                    )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ModeTile("Instant", "Ask when you leave a payment app", Icons.Rounded.Bolt, mode == "INSTANT") {
@@ -684,7 +692,7 @@ private fun HabitsPage(vm: MainViewModel, onBack: () -> Unit) {
                 CapInfo("Evening check-in", "One nudge if nothing is logged, or a prompt is waiting. Includes one-tap “No spending today”.", color = L.text)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Off" to -1, "8 PM" to 20, "9 PM" to 21, "10 PM" to 22).forEach { (l, h) ->
-                        Chip(l, hour == h) { p.setCheckin(h); CheckinScheduler.sync(ctx) }
+                        Chip(l, hour == h) { p.setCheckin(h); CheckinScheduler.sync(ctx, force = true) }
                     }
                 }
             }
@@ -1125,6 +1133,7 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
                 CapInfo("Encrypted backup", "AES-256-GCM with your passphrase before writing to your folder, so synced copies stay private.", color = L.text)
                 Text(if (folder.isBlank()) "Folder: not set" else "Folder: set · last backup $lastText", color = L.text, fontSize = 13.sp)
                 Text(if (hasPass) "Encryption passphrase: set" else "Encryption passphrase: not set (required)", color = if (hasPass) L.green else L.red, fontSize = 12.sp)
+                CapInfo("Passphrase protection", "Stored in Android Keystore on this device so automatic daily backups can run in the background. App Lock still asks before you change it.", color = L.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MonoButton(if (hasPass) "Change passphrase" else "Set passphrase", {
                         onConfirm("Manage backup passphrase") { showPassDialog = true }

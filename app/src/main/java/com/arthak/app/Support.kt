@@ -30,6 +30,7 @@ object Extras {
     const val TYPE = "x_type"
     const val ACCOUNT = "x_account"
     const val NOTIF_ID = "x_nid"
+    const val NOTIF_TAG = "x_ntag"
     const val PKG = "x_pkg"
     const val PENDING = "x_pending"
     const val OPEN = "x_open"
@@ -40,6 +41,15 @@ object Extras {
     const val ACTION_IGNORE = "com.arthak.app.IGNORE"
     /** Swiping a prompt away means it was not a payment: drop the stored row too. */
     const val ACTION_DISMISS = "com.arthak.app.DISMISS_PROMPT"
+}
+
+/** Constant-time comparison for internal intent tokens and other app-local secrets. */
+internal fun secretEquals(supplied: String?, expected: String): Boolean {
+    if (supplied == null) return false
+    return java.security.MessageDigest.isEqual(
+        supplied.toByteArray(Charsets.UTF_8),
+        expected.toByteArray(Charsets.UTF_8)
+    )
 }
 
 /** Opens a system settings screen safely; some OEM/stripped ROMs omit these activities. */
@@ -92,6 +102,10 @@ private object LocalKeyWrap {
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
+                // The daily backup worker must decrypt the passphrase in the background, so the
+                // wrapping key cannot require a per-use user authentication prompt. App Lock
+                // still guards changing the passphrase in the UI. Keep this explicit.
+                .setUserAuthenticationRequired(false)
                 .build()
         )
         return gen.generateKey()
@@ -223,6 +237,8 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
     val appAccounts = MutableStateFlow(loadAppAccounts())
     /** One-time explanation of the notification Android requires for instant prompts. */
     val monitorNoticeSeen = MutableStateFlow(sp.getBoolean("monitornotice", false))
+    /** True when Instant could not start and the quiet periodic scan is running as fallback. */
+    val monitorFallback = MutableStateFlow(sp.getBoolean("monitorfallback", false))
 
     /** Per-install random secret used to verify internal notification PendingIntents arriving at exported MainActivity. */
     @Volatile private var intentTokenCache: String? = null
@@ -430,6 +446,10 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
         cardDueSeen.value = next
         sp.edit().putString("carddue", next.joinToString(";") { encodePrefToken(it) }).apply()
     }
+    fun clearCardDueSeen() {
+        cardDueSeen.value = emptySet()
+        sp.edit().remove("carddue").apply()
+    }
     fun markUpdateSeen(tags: Set<String>) {
         if (tags.isEmpty()) return
         val next = seenUpdateTags.value + tags
@@ -447,6 +467,36 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
         val next = names.filter { it.isNotBlank() }.toSet()
         monthlyOnlyHeads.value = next
         sp.edit().putString("monthlyonly", next.joinToString(";") { encodePrefToken(it) }).apply()
+    }
+    /**
+     * Drops preferences that point at rows replaced by a backup restore. Restored prefs themselves
+     * come from the backup; old ids (accounts, transactions, insight keys) must never leak across.
+     */
+    fun reconcileAfterRestore(
+        monthlyOnly: Set<String>,
+        accountIds: Set<Long>,
+        txnIds: Set<Long>,
+        insightKeys: Set<String>
+    ) {
+        setMonthlyOnlyHeads(monthlyOnly)
+        setDefaultHeadsSeededV6(true)
+        if (lastPaySource.value !in accountIds) setLastPaySource(0L)
+        setAccountOrder(accountOrder.value.filter { it in accountIds })
+        appAccounts.value.toList().forEach { (pkg, ids) ->
+            val kept = ids.filter { it in accountIds }.toSet()
+            if (kept != ids) setAppAccounts(pkg, kept)
+        }
+        val keptQuick = quickIds.value.filter { it in txnIds }
+        if (keptQuick != quickIds.value) {
+            quickIds.value = keptQuick
+            sp.edit().putString("quickids", keptQuick.joinToString(",")).apply()
+        }
+        val keptHidden = insightsHidden.value.filter { it in insightKeys }.toSet()
+        if (keptHidden != insightsHidden.value) {
+            insightsHidden.value = keptHidden
+            sp.edit().putString("insighthidden", keptHidden.joinToString(";")).apply()
+        }
+        if (cardDueSeen.value.isNotEmpty()) clearCardDueSeen()
     }
     fun setAdjustedDaily(v: Boolean) { adjustedDaily.value = v; sp.edit().putBoolean("adjustdaily", v).apply() }
     fun setBudgetView(v: String) {
@@ -534,6 +584,11 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
         monitorNoticeSeen.value = v
         sp.edit().putBoolean("monitornotice", v).apply()
     }
+    fun setMonitorFallback(v: Boolean) {
+        if (monitorFallback.value == v) return
+        monitorFallback.value = v
+        sp.edit().putBoolean("monitorfallback", v).apply()
+    }
     /** Remember which apps the user wants watched. No account or amount is stored. */
     fun setWatched(pkg: String, on: Boolean) {
         if (pkg.isBlank()) return
@@ -617,12 +672,24 @@ object MonitorController {
         val have = p.remindersEnabled.value && p.watchApps.value.isNotEmpty() && Perms.usage(c)
         val instant = have && p.reminderMode.value == "INSTANT"
         val service = Intent(c, AppLaunchMonitorService::class.java)
-        try {
-            if (instant) ContextCompat.startForegroundService(c, service) else c.stopService(service)
-        } catch (e: Exception) {
-            // Some OEM builds refuse a background start; the next app resume retries.
+        var instantStarted = false
+        if (instant) {
+            try {
+                ContextCompat.startForegroundService(c, service)
+                instantStarted = true
+                p.setMonitorFallback(false)
+            } catch (e: Exception) {
+                // OEMs can refuse a background start. Do not leave monitoring silently dead:
+                // fall back to the periodic usage scan and remember why for Settings.
+                p.setMonitorFallback(true)
+                runCatching { c.stopService(service) }
+            }
+        } else {
+            runCatching { c.stopService(service) }
+            if (p.monitorFallback.value) p.setMonitorFallback(false)
         }
-        UsageScanScheduler.sync(c, have && !instant)
+        val quietOrFallback = have && (!instant || !instantStarted)
+        UsageScanScheduler.sync(c, quietOrFallback)
     }
 }
 

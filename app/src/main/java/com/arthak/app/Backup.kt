@@ -43,6 +43,29 @@ data class BackupPreview(
     val trips: Int
 )
 
+/** Returns why a restore must stop for a failed encrypted safety backup, or null to continue. */
+internal fun restoreSafetyBlocker(
+    status: BackupManager.BackupStatus,
+    hasFolder: Boolean,
+    hasPassphrase: Boolean
+): String? {
+    if (status == BackupManager.BackupStatus.OK) return null
+    if (status == BackupManager.BackupStatus.FAILED) return "Encrypted safety backup failed. Restore cancelled."
+    // With no backup configured, the app-private plaintext snapshot is the recovery path.
+    if (!hasFolder && !hasPassphrase) return null
+    return when (status) {
+        BackupManager.BackupStatus.NO_FOLDER ->
+            "Encrypted safety backup needs a backup folder. Choose one in Settings or clear the backup passphrase, then restore."
+        BackupManager.BackupStatus.NO_PASSPHRASE ->
+            "Backup passphrase is missing or could not be unlocked. Set it again in Settings, then restore."
+        BackupManager.BackupStatus.FAILED, BackupManager.BackupStatus.OK -> null
+    }
+}
+
+/** App-created profile photo files that are no longer referenced by any restored person. */
+internal fun unreferencedPersonPhotos(fileNames: List<String>, referenced: Set<String>): List<String> =
+    fileNames.filter { it.startsWith("pfp_") && it !in referenced }
+
 private data class ParsedBackup(
     val exportedAt: Long,
     val accounts: List<Account>,
@@ -754,43 +777,76 @@ object BackupManager {
     suspend fun restore(db: AppDatabase, rawJson: String, passphrase: String? = null, c: Context? = null): Int = withContext(Dispatchers.IO) {
         val b = parse(rawJson, passphrase)
         val d = db.dao()
-        if (c != null) b.photos.forEach { (name, b64) ->
-            runCatching {
-                val bytes = Base64.decode(b64, Base64.NO_WRAP)
-                if (bytes.size <= 8_000_000) File(c.filesDir, name).writeBytes(bytes)
+        val referencedPhotos = b.persons.map { it.photoUri }.filter { it.isNotBlank() }.toSet()
+        // Decode and stage photos before touching the database, then install only after the
+        // replacement commits. A failed restore leaves the old data and old photos untouched.
+        val stageDir = c?.let { File(it.cacheDir, "restore-photos").apply { deleteRecursively(); mkdirs() } }
+        val stagedNames = mutableListOf<String>()
+        try {
+            if (stageDir != null) {
+                b.photos.forEach { (name, b64) ->
+                    if (name in referencedPhotos) {
+                        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+                        File(stageDir, name).writeBytes(bytes)
+                        stagedNames += name
+                    }
+                }
             }
-        }
-        db.withTransaction {
-            d.clearTxns(); d.clearPersons(); d.clearRecurring(); d.clearAccounts(); d.clearBudgets()
-            d.clearCategories(); d.clearPending(); d.clearDayMarks(); d.clearDeletedTxnsAll(); d.clearHistory()
-            d.clearGroupDebts(); d.clearGroupMembers(); d.clearGroups()
-            d.clearTripDebts(); d.clearTripMembers(); d.clearTrips()
-            d.clearAllCardCycleSettings(); d.clearAllStatementMetas(); d.clearCommitments()
-            b.accounts.forEach { d.insertAccount(it) }
-            b.txns.forEach { d.insert(it) }
-            b.budgets.forEach { d.upsertBudget(it) }
-            b.cats.forEach { d.insertCategory(it) }
-            b.recs.forEach { d.insertRecurring(it) }
-            b.persons.forEach { d.insertPerson(it) }
-            b.pending.forEach { d.insertPending(it) }
-            b.dayMarks.forEach { d.insertMark(it) }
-            b.deleted.forEach { d.insertDeletedTxn(it) }
-            b.history.forEach { d.insertChange(it) }
-            d.pruneHistory(HISTORY_KEEP)
-            b.groups.forEach { d.insertGroup(it) }
-            b.groupMembers.forEach { d.insertGroupMember(it) }
-            b.groupDebts.forEach { d.insertGroupDebt(it) }
-            b.trips.forEach { d.insertTrip(it) }
-            b.tripMembers.forEach { d.insertTripMember(it) }
-            b.tripDebts.forEach { d.insertTripDebt(it) }
-            b.cardCycles.forEach { d.upsertCardCycleSetting(it) }
-            b.statementMetas.forEach { d.upsertStatementMeta(it) }
-            b.commitments.forEach {
-                runCatching { d.insertCommitment(it) }
-                    .onFailure { _ -> d.upsertCommitment(it) }
+            db.withTransaction {
+                d.clearTxns(); d.clearPersons(); d.clearRecurring(); d.clearAccounts(); d.clearBudgets()
+                d.clearCategories(); d.clearPending(); d.clearDayMarks(); d.clearDeletedTxnsAll(); d.clearHistory()
+                d.clearGroupDebts(); d.clearGroupMembers(); d.clearGroups()
+                d.clearTripDebts(); d.clearTripMembers(); d.clearTrips()
+                d.clearAllCardCycleSettings(); d.clearAllStatementMetas(); d.clearCommitments()
+                b.accounts.forEach { d.insertAccount(it) }
+                b.txns.forEach { d.insert(it) }
+                b.budgets.forEach { d.upsertBudget(it) }
+                b.cats.forEach { d.insertCategory(it) }
+                b.recs.forEach { d.insertRecurring(it) }
+                b.persons.forEach { d.insertPerson(it) }
+                b.pending.forEach { d.insertPending(it) }
+                b.dayMarks.forEach { d.insertMark(it) }
+                b.deleted.forEach { d.insertDeletedTxn(it) }
+                b.history.forEach { d.insertChange(it) }
+                d.pruneHistory(HISTORY_KEEP)
+                b.groups.forEach { d.insertGroup(it) }
+                b.groupMembers.forEach { d.insertGroupMember(it) }
+                b.groupDebts.forEach { d.insertGroupDebt(it) }
+                b.trips.forEach { d.insertTrip(it) }
+                b.tripMembers.forEach { d.insertTripMember(it) }
+                b.tripDebts.forEach { d.insertTripDebt(it) }
+                b.cardCycles.forEach { d.upsertCardCycleSetting(it) }
+                b.statementMetas.forEach { d.upsertStatementMeta(it) }
+                b.commitments.forEach {
+                    runCatching { d.insertCommitment(it) }
+                        .onFailure { _ -> d.upsertCommitment(it) }
+                }
             }
+            if (c != null && stageDir != null) {
+                stagedNames.forEach { name ->
+                    runCatching {
+                        val src = File(stageDir, name)
+                        val dst = File(c.filesDir, name)
+                        if (!src.renameTo(dst)) src.copyTo(dst, overwrite = true)
+                    }
+                }
+                runCatching {
+                    val oldFiles = c.filesDir.listFiles().orEmpty().filter { it.isFile }.map { it.name }
+                    unreferencedPersonPhotos(oldFiles, referencedPhotos)
+                        .forEach { File(c.filesDir, it).delete() }
+                }
+            }
+            if (c != null) {
+                AppPrefs.get(c).reconcileAfterRestore(
+                    monthlyOnly = b.monthlyOnly,
+                    accountIds = b.accounts.map { it.id }.toSet(),
+                    txnIds = b.txns.map { it.id }.toSet(),
+                    insightKeys = b.txns.map { insightHideKey(it) }.toSet()
+                )
+            }
+        } finally {
+            stageDir?.deleteRecursively()
         }
-        if (c != null) AppPrefs.get(c).setMonthlyOnlyHeads(b.monthlyOnly)
         b.txns.size
     }
 
@@ -805,7 +861,12 @@ object BackupManager {
             val dir = File(c.filesDir, "restore-safety").apply { mkdirs() }
             val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").format(LocalDateTime.now())
             val file = File(dir, "before_restore_${stamp}_${System.currentTimeMillis() % 1000}.json")
-            file.writeText(toJson(AppDatabase.get(c), c), Charsets.UTF_8)
+            try {
+                file.writeText(toJson(AppDatabase.get(c), c), Charsets.UTF_8)
+            } catch (e: Exception) {
+                runCatching { file.delete() }
+                throw e
+            }
             runCatching { pruneSafetyCopiesNow(dir) } // cleanup must never block a restore
             true
         }.getOrDefault(false)
@@ -843,9 +904,14 @@ object BackupManager {
             val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").format(LocalDateTime.now())
             val name = "arthak_backup_${stamp}_${System.currentTimeMillis() % 1000}.json"
             val f = dir.createFile("application/json", name) ?: return@withContext BackupStatus.FAILED
-            c.contentResolver.openOutputStream(f.uri, "w")?.use { it.write(encryptedJson.toByteArray(Charsets.UTF_8)) }
-                ?: return@withContext BackupStatus.FAILED
-            // Only prune files this app created and tracked — never touch unrelated user files.
+            try {
+                c.contentResolver.openOutputStream(f.uri, "w")?.use { it.write(encryptedJson.toByteArray(Charsets.UTF_8)) }
+                    ?: throw IllegalStateException("Could not open backup file for writing.")
+            } catch (e: Exception) {
+                runCatching { f.delete() }
+                throw e
+            }
+            // Only prune files this app created and tracked - never touch unrelated user files.
             p.addBackupFile(f.uri.toString())
             p.pruneBackupFiles().forEach { tracked ->
                 DocumentFile.fromSingleUri(c, Uri.parse(tracked))?.delete()

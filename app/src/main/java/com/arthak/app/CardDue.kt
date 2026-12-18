@@ -119,7 +119,7 @@ class CardDueWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p)
             CardDueScheduler.sync(app)
             return Result.success()
         }
-        if (ReminderNotifier.cardDue(app, account.name, dueDate, 8200 + (id % 500).toInt())) {
+        if (ReminderNotifier.cardDue(app, account.name, dueDate, id)) {
             prefs.markCardDueSeen(id, due.periodEnd)
         }
         // Pick up the next unpaid statement (and let the quiet window delay it if needed).

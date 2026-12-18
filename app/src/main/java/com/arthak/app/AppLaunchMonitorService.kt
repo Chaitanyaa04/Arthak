@@ -61,8 +61,12 @@ class AppLaunchMonitorService : Service() {
                 this, SERVICE_ID, status,
                 if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
             )
+            AppPrefs.get(this).setMonitorFallback(false)
         } catch (e: Exception) {
-            // OEM ROMs can refuse the type or the notification slot; do not crash the app.
+            // OEM ROMs can refuse the type or the notification slot; do not crash the app, but
+            // do not leave monitoring silently dead: fall back to the periodic usage scan.
+            AppPrefs.get(this).setMonitorFallback(true)
+            UsageScanScheduler.sync(this, true)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -70,31 +74,33 @@ class AppLaunchMonitorService : Service() {
             lastPoll = System.currentTimeMillis()
             job = scope.launch {
                 while (isActive) {
-                    poll()
-                    delay(1500)
+                    if (!poll()) break
+                    val interactive = getSystemService(PowerManager::class.java).isInteractive
+                    delay(if (interactive) ACTIVE_POLL_MS else IDLE_POLL_MS)
                 }
             }
         }
         return START_STICKY
     }
 
-    private fun poll() {
+    /** Returns false when the service is stopping. */
+    private fun poll(): Boolean {
         val p = AppPrefs.get(this)
         if (!p.remindersEnabled.value || p.reminderMode.value != "INSTANT") {
             stopSelf()
-            return
+            return false
         }
         if (!Perms.usage(this)) {
             // Access was revoked in system settings; stop instead of running an empty status bar.
             stopSelf()
-            return
+            return false
         }
         val pm = getSystemService(PowerManager::class.java)
         if (!pm.isInteractive) {
             // Screen off is an exit; no resume event follows it.
             closeSession(p, System.currentTimeMillis())
             lastPoll = System.currentTimeMillis()
-            return
+            return true
         }
 
         val usm = getSystemService(UsageStatsManager::class.java)
@@ -104,7 +110,7 @@ class AppLaunchMonitorService : Service() {
         } catch (e: Exception) {
             // Usage access was revoked; stop quietly and let Settings show the fix.
             stopSelf()
-            return
+            return false
         }
         lastPoll = now
         val e = UsageEvents.Event()
@@ -134,6 +140,7 @@ class AppLaunchMonitorService : Service() {
                 }
             }
         }
+        return true
     }
 
     private fun startSession(pkg: String, at: Long) {
@@ -161,5 +168,7 @@ class AppLaunchMonitorService : Service() {
 
     private companion object {
         const val SERVICE_ID = 1
+        const val ACTIVE_POLL_MS = 1_500L
+        const val IDLE_POLL_MS = 15_000L
     }
 }

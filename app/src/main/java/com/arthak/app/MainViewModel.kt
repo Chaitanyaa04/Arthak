@@ -338,7 +338,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissPending(p: Pending) = viewModelScope.launch {
         repo.deletePending(p.id)
-        NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingNotificationId(p.id))
+        NotificationManagerCompat.from(getApplication<Application>())
+            .cancel(pendingNotificationTag(p.id), pendingNotificationId(p.id))
     }
 
     fun save(t: Txn, repeat: String, pendingId: Long) = viewModelScope.launch {
@@ -388,7 +389,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun cancelPrompts(ids: List<Long>) {
         if (ids.isEmpty()) return
         val nm = NotificationManagerCompat.from(getApplication<Application>())
-        ids.forEach { nm.cancel(pendingNotificationId(it)) }
+        ids.forEach { nm.cancel(pendingNotificationTag(it), pendingNotificationId(it)) }
     }
 
     /** Deletes a whole split as one action and hands back every row so Undo can restore them all. */
@@ -598,17 +599,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 app.contentResolver.openInputStream(uri)!!.use { readTextBounded(it) }
             }
             // Always leave an app-private snapshot first. If a backup folder and passphrase
-            // are configured, also save an encrypted copy there. Stop if either required
-            // write fails, so a restore never happens without a recovery path.
+            // are configured, also save an encrypted copy there. Stop if any required write
+            // fails, including an incomplete/misconfigured encrypted safety backup.
             if (!BackupManager.makeSafetyCopy(app)) {
                 throw IllegalStateException("Could not save a safety copy. Restore cancelled.")
             }
-            if (BackupManager.backupToFolder(app) == BackupManager.BackupStatus.FAILED) {
-                throw IllegalStateException("Encrypted safety backup failed. Restore cancelled.")
-            }
+            val prefs = AppPrefs.get(app)
+            val status = BackupManager.backupToFolder(app)
+            restoreSafetyBlocker(status, prefs.backupUri.value.isNotBlank(), prefs.hasBackupPassphrase.value)
+                ?.let { throw IllegalStateException(it) }
             BackupManager.restore(AppDatabase.get(app), txt, passphrase, app)
         }
-        if (r.isSuccess) syncCardDue()
+        if (r.isSuccess) {
+            syncCardDue()
+            refreshOldAdjustments()
+        }
         done(r.fold(
             { "Restored $it transactions" },
             { "Restore failed: ${it.message ?: "check the backup file and passphrase"}" }

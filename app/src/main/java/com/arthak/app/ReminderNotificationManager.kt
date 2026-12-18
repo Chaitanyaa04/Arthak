@@ -18,6 +18,20 @@ private const val PI_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.
 /** Payment prompts use a disjoint notification-id band; small ids belong to fixed app notices. */
 fun pendingNotificationId(pid: Long): Int = 1000 + pid.toInt()
 
+/** Notification tags isolate every dynamic notice even if numeric ids or hashes collide. */
+fun pendingNotificationTag(pid: Long): String = "pending:$pid"
+
+/**
+ * Activity PendingIntents compare only by request code (extras are ignored), so pending rows use
+ * a wide dedicated band that cannot overlap singleton notices (0..9,999) or commitments (1.6b+).
+ */
+internal fun pendingRequestCode(pid: Long, rc: Int): Int {
+    val slots = 500_000_000L
+    return 10_000 + Math.floorMod(pid, slots).toInt() * 3 + rc
+}
+
+private const val COMMIT_REQUEST_BASE = 1_600_000_000
+
 fun activityPi(c: Context, rc: Int, type: String?, extra: Intent.() -> Unit = {}): PendingIntent {
     val i = Intent(c, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -109,7 +123,7 @@ object ReminderNotifier {
             .setContentTitle("Arthak")
             .setContentText("Payment reminder available")
             .build()
-        nm.notify(4, NotificationCompat.Builder(c, CH)
+        nm.notify(ID_SUMMARY, NotificationCompat.Builder(c, CH)
             .setSmallIcon(R.drawable.ic_stat_rupee)
             .setContentTitle(if (count == 1) "1 payment visit to log" else "$count payment visits to log")
             .setContentText("Tap to review. Ignore anything that was not a payment.")
@@ -120,15 +134,24 @@ object ReminderNotifier {
             .build())
     }
 
-    /** Stable id per tag, so Developer channel can stack one notice per release. */
-    private fun updateId(tag: String) = 70000 + (tag.hashCode().toLong() and 0x7fffL).toInt()
+    private const val ID_SUMMARY = 4
+    private const val ID_CARD = 5
+    private const val ID_UPDATE = 6
+    private const val ID_BACKUP_FAILED = 7
+    private const val ID_COMMIT = 8
+
+    /** Each release gets its own tag, so hash collisions can never replace another release's notice. */
+    private fun updateTag(tag: String) = "update:$tag"
+
+    private fun commitmentTag(headName: String, dueDay: Int, month: java.time.LocalDate) =
+        "commit:$headName|${monthKey(month)}|$dueDay"
 
     @SuppressLint("MissingPermission")
     fun updateAvailable(c: Context, tag: String) {
         ensureChannels(c)
         val nm = NotificationManagerCompat.from(c)
         if (!nm.areNotificationsEnabled()) return
-        nm.notify(updateId(tag), NotificationCompat.Builder(c, CH_UPDATE)
+        nm.notify(updateTag(tag), ID_UPDATE, NotificationCompat.Builder(c, CH_UPDATE)
             .setSmallIcon(R.drawable.ic_stat_rupee)
             .setContentTitle("Arthak $tag is ready")
             .setContentText("Tap to update. It takes a few seconds.")
@@ -142,7 +165,7 @@ object ReminderNotifier {
         ensureChannels(c)
         val nm = NotificationManagerCompat.from(c)
         if (!nm.areNotificationsEnabled()) return
-        nm.notify(7, NotificationCompat.Builder(c, CH_UPDATE)
+        nm.notify(ID_BACKUP_FAILED, NotificationCompat.Builder(c, CH_UPDATE)
             .setSmallIcon(R.drawable.ic_stat_rupee)
             .setContentTitle("Backup did not finish")
             .setContentText("Check the backup folder or passphrase in Settings → Backup & restore.")
@@ -157,7 +180,7 @@ object ReminderNotifier {
      * card number; only the card name and due date requested by the user.
      */
     @SuppressLint("MissingPermission")
-    fun cardDue(c: Context, cardName: String, dueDate: java.time.LocalDate, noticeId: Int = 5): Boolean {
+    fun cardDue(c: Context, cardName: String, dueDate: java.time.LocalDate, accountId: Long): Boolean {
         ensureChannels(c)
         val nm = NotificationManagerCompat.from(c)
         if (!nm.areNotificationsEnabled()) return false
@@ -177,7 +200,7 @@ object ReminderNotifier {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(activityPi(c, 8200, null))
-        nm.notify(noticeId, b.build())
+        nm.notify("card-due:$accountId", ID_CARD, b.build())
         return true
     }
 
@@ -197,8 +220,8 @@ object ReminderNotifier {
             .setContentTitle("Arthak")
             .setContentText("Committed reminder")
             .build()
-        val id = 30000 + (("$headName|${monthKey(month)}|$dueDay".hashCode()) and 0x7fff)
-        nm.notify(id, NotificationCompat.Builder(c, CH_COMMIT)
+        val tag = commitmentTag(headName, dueDay, month)
+        nm.notify(tag, ID_COMMIT, NotificationCompat.Builder(c, CH_COMMIT)
             .setSmallIcon(R.drawable.ic_stat_rupee)
             .setContentTitle("$headName due $whenText")
             .setContentText("Two days left. Open Arthak to settle or review it.")
@@ -206,7 +229,7 @@ object ReminderNotifier {
             .setPublicVersion(pub)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(activityPi(c, id, null) { putExtra(Extras.OPEN, "budgets") })
+            .setContentIntent(activityPi(c, COMMIT_REQUEST_BASE + (tag.hashCode() and 0x7fff), null) { putExtra(Extras.OPEN, "budgets") })
             .build())
     }
 
@@ -216,27 +239,32 @@ object ReminderNotifier {
         val nm = NotificationManagerCompat.from(c)
         if (!nm.areNotificationsEnabled()) return
         val nid = pendingNotificationId(pid)
+        val tag = pendingNotificationTag(pid)
+        val token = AppPrefs.get(c).intentToken
         val appLocked = AppPrefs.get(c).lockEnabled.value
 
         // Opening Expense / Income only creates an empty draft. No ledger write happens from the notification.
-        fun draft(type: String, rc: Int) = activityPi(c, nid * 8 + rc, type) {
+        fun draft(type: String, rc: Int) = activityPi(c, pendingRequestCode(pid, rc), type) {
             putExtra(Extras.ACCOUNT, accountId)
             putExtra(Extras.PKG, pkg)
             putExtra(Extras.NOTIF_ID, nid)
+            putExtra(Extras.NOTIF_TAG, tag)
             putExtra(Extras.PENDING, pid)
         }
         val ignore = PendingIntent.getBroadcast(
-            c, nid * 8 + 3,
+            c, pendingRequestCode(pid, 3),
             Intent(c, NotificationActionReceiver::class.java).setAction(Extras.ACTION_IGNORE).setPackage(c.packageName)
-                .putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.PENDING, pid),
+                .putExtra(Extras.TOKEN, token).putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.NOTIF_TAG, tag)
+                .putExtra(Extras.PENDING, pid),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         // Swiping the notification away is the same decision as Ignore; without this the
         // stored prompt would linger under "Unlogged payments" with no notification left.
         val dismiss = PendingIntent.getBroadcast(
-            c, nid * 8 + 4,
+            c, pendingRequestCode(pid, 4),
             Intent(c, NotificationActionReceiver::class.java).setAction(Extras.ACTION_DISMISS).setPackage(c.packageName)
-                .putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.PENDING, pid),
+                .putExtra(Extras.TOKEN, token).putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.NOTIF_TAG, tag)
+                .putExtra(Extras.PENDING, pid),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -267,7 +295,7 @@ object ReminderNotifier {
             b.addAction(0, "Income", draft("INCOME", 2))
             b.addAction(0, "Ignore", ignore)
         }
-        nm.notify(nid, b.build())
+        nm.notify(tag, nid, b.build())
     }
 }
 
@@ -303,7 +331,10 @@ object CheckinNotifier {
             0, "No spending today",
             PendingIntent.getBroadcast(
                 c, 7003,
-                Intent(c, NotificationActionReceiver::class.java).setAction(Extras.ACTION_NO_SPEND).putExtra(Extras.NOTIF_ID, ID),
+                Intent(c, NotificationActionReceiver::class.java).setAction(Extras.ACTION_NO_SPEND)
+                    .setPackage(c.packageName)
+                    .putExtra(Extras.TOKEN, AppPrefs.get(c).intentToken)
+                    .putExtra(Extras.NOTIF_ID, ID),
                 PI_FLAGS
             )
         )

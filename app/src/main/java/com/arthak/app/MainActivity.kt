@@ -50,6 +50,8 @@ import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     private val vm: MainViewModel by viewModels()
+    /** Incoming reminder/shortcut action held until App Lock is cleared. */
+    private var deferredIntent: Intent? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -64,6 +66,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (vm.prefs.lockEnabled.value && vm.prefs.onboarded.value) vm.locked.value = true
         handle(intent)
     }
 
@@ -106,7 +109,7 @@ class MainActivity : FragmentActivity() {
             }
         }
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { vm.locked.value = false }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = unlock()
             // Fail closed: if the user cancels or auth fails, stay on the lock screen.
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { vm.locked.value = true }
             override fun onAuthenticationFailed() { vm.locked.value = true }
@@ -132,16 +135,33 @@ class MainActivity : FragmentActivity() {
         )
     }
 
+    private fun unlock() {
+        vm.locked.value = false
+        deferredIntent?.let { pending ->
+            deferredIntent = null
+            processIntent(pending)
+        }
+    }
+
     /** Reminder / shortcut / check-in actions arrive here as extras. Only trusted internal PendingIntents may supply privileged extras. */
     private fun handle(i: Intent?) {
         if (i == null) return
+        val p = vm.prefs
+        if (vm.locked.value || (p.lockEnabled.value && p.onboarded.value)) {
+            // Never cancel a notification, open a target page or prepare a draft while locked.
+            deferredIntent = Intent(i)
+            return
+        }
+        processIntent(i)
+    }
+
+    private fun processIntent(i: Intent?) {
+        if (i == null) return
         val suppliedToken = i.getStringExtra(Extras.TOKEN)
-        val trusted = suppliedToken != null &&
-            java.security.MessageDigest.isEqual(
-                suppliedToken.toByteArray(Charsets.UTF_8),
-                vm.prefs.intentToken.toByteArray(Charsets.UTF_8)
-            )
+        val trusted = secretEquals(suppliedToken, vm.prefs.intentToken)
+        val notifTag = i.getStringExtra(Extras.NOTIF_TAG)
         i.removeExtra(Extras.TOKEN)
+        i.removeExtra(Extras.NOTIF_TAG)
 
         if (trusted) {
             i.getStringExtra(Extras.OPEN)?.takeIf { it in ALLOWED_OPEN_PAGES }?.let {
@@ -151,7 +171,10 @@ class MainActivity : FragmentActivity() {
             val type = i.getStringExtra(Extras.TYPE) ?: return   // OPEN-only intents are handled above
             if (type !in ALLOWED_INTERNAL_TYPES) { i.removeExtra(Extras.TYPE); return }
             val nid = i.getIntExtra(Extras.NOTIF_ID, -1)
-            if (nid >= 0) NotificationManagerCompat.from(this).cancel(nid)
+            if (nid >= 0) {
+                val nm = NotificationManagerCompat.from(this)
+                if (notifTag != null) nm.cancel(notifTag, nid) else nm.cancel(nid)
+            }
             vm.fromReminder(type, i.getLongExtra(Extras.ACCOUNT, 0L), i.getLongExtra(Extras.PENDING, 0L), i.getStringExtra(Extras.PKG) ?: "")
             i.removeExtra(Extras.TYPE)
         } else {
@@ -182,11 +205,13 @@ fun App(vm: MainViewModel, onAuth: () -> Unit, onConfirm: (String, () -> Unit) -
     val onboarded by vm.prefs.onboarded.collectAsState()
     val locked by vm.locked.collectAsState()
     val secure by vm.prefs.secure.collectAsState()
+    val lockEnabled by vm.prefs.lockEnabled.collectAsState()
     val haptics by vm.prefs.haptics.collectAsState()
     val parenNeg by vm.prefs.parenNegatives.collectAsState()
     val win = (ctx as Activity).window
-    LaunchedEffect(secure, locked) {
-        if (secure || locked) win.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else win.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    LaunchedEffect(secure, locked, lockEnabled) {
+        if (secure || locked || lockEnabled) win.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else win.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
     LedgerTheme(theme) {
         CompositionLocalProvider(LocalHaptics provides haptics, LocalNegParen provides parenNeg) {
