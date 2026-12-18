@@ -532,7 +532,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun renameHead(c: Category, name: String, done: () -> Unit, fail: (String) -> Unit) = viewModelScope.launch {
         runCatching { repo.renameCategory(c.name, c.kind, name) }
-            .onSuccess { done() }
+            .onSuccess {
+                val current = prefs.monthlyOnlyHeads.value
+                val next = HeadsMath.renameMonthlyOnly(current, c.name, name, c.kind)
+                if (next != current) prefs.setMonthlyOnlyHeads(next)
+                done()
+            }
             .onFailure { fail(it.message ?: "Could not rename the head.") }
     }
 
@@ -558,7 +563,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun importCsv(uri: Uri, done: (String) -> Unit) = viewModelScope.launch {
         val r = runCatching { repo.importCsv(getApplication<Application>().contentResolver, uri) }
         if (r.isSuccess) syncCardDue()
-        done(r.fold({ "Imported $it transactions" }, { "Import failed: not a valid ledger CSV" }))
+        done(r.fold(
+            { out ->
+                if (out.rejected.isEmpty()) "Imported ${out.imported} transactions"
+                else {
+                    val detail = out.rejected.take(3).joinToString("; ") { "line ${it.line}: ${it.reason}" } +
+                        if (out.rejected.size > 3) "; +${out.rejected.size - 3} more" else ""
+                    "Imported ${out.imported}; rejected ${out.rejected.size} row${if (out.rejected.size == 1) "" else "s"} · $detail"
+                }
+            },
+            { e -> "Import failed: ${e.message?.takeIf { it.isNotBlank() } ?: "not a valid ledger CSV"}" }
+        ))
     }
 
     suspend fun isBackupEncrypted(uri: Uri): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

@@ -127,7 +127,7 @@ fun SettingsScreen(
             "habits" -> HabitsPage(vm, back)
             "categories" -> CategoriesPage(vm, onMsg, back)
             "entryform" -> EntryFormPage(vm, back)
-            "recurring" -> RecurringPage(vm, back)
+            "recurring" -> RecurringPage(vm, onConfirm, back)
             "data" -> DataPage(vm, onMsg, onConfirm, back)
             "recycle" -> RecycleBinPage(vm, onMsg, onConfirm, back)
             "history" -> ChangeHistoryPage(vm, back)
@@ -152,6 +152,32 @@ private fun SubPage(title: String, onBack: () -> Unit, content: LazyListScope.()
         }
         content()
     }
+}
+
+private data class SettingsConfirm(
+    val title: String,
+    val body: String,
+    val confirmLabel: String = "Delete",
+    val danger: Boolean = true,
+    val action: () -> Unit
+)
+
+@Composable
+private fun SettingsConfirmDialog(confirm: SettingsConfirm, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = L.surface,
+        shape = RoundedCornerShape(16.dp),
+        title = { Text(confirm.title, color = L.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
+        text = { Text(confirm.body, color = L.muted, fontSize = 13.sp, lineHeight = 19.sp) },
+        confirmButton = {
+            TextButton({
+                onDismiss()
+                confirm.action()
+            }) { Text(confirm.confirmLabel, color = if (confirm.danger) L.red else L.accent) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel", color = L.muted) } }
+    )
 }
 
 @Composable
@@ -927,13 +953,14 @@ private fun EntryFormPage(vm: MainViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun RecurringPage(vm: MainViewModel, onBack: () -> Unit) {
+private fun RecurringPage(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit, onBack: () -> Unit) {
     val recs by vm.recurring.collectAsState()
     val allAccs by vm.orderedAccounts.collectAsState()
     val accs = remember(allAccs) { allAccs.filter { !it.archived } }
     val names = remember(accs) { accs.associate { it.id to it.name } }
     var pausing by remember { mutableStateOf<Recurring?>(null) }
     var resuming by remember { mutableStateOf<Recurring?>(null) }
+    var confirmingDelete by remember { mutableStateOf<Recurring?>(null) }
     SubPage("Repeating transactions", onBack) {
         if (recs.isEmpty()) item {
             Text("Nothing repeating. When adding a transaction, open “More details” → Repeat.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
@@ -961,7 +988,10 @@ private fun RecurringPage(vm: MainViewModel, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.width(12.dp))
                     Icon(Icons.Rounded.Delete, contentDescription = "Stop repeat", tint = L.red,
-                        modifier = Modifier.size(18.dp).clickable { vm.deleteRecurring(r.id) })
+                        modifier = Modifier.size(18.dp).clickable {
+                            if (vm.prefs.lockEnabled.value) onConfirm("Delete repeating transaction") { vm.deleteRecurring(r.id) }
+                            else confirmingDelete = r
+                        })
                 }
                 Hairline()
             }
@@ -1034,6 +1064,15 @@ private fun RecurringPage(vm: MainViewModel, onBack: () -> Unit) {
             }
         }
     }
+    confirmingDelete?.let { r ->
+        SettingsConfirmDialog(
+            SettingsConfirm(
+                title = "Delete repeating transaction?",
+                body = "This stops future repeats for ${r.merchant.ifBlank { r.category }}. Entries already in your ledger stay.",
+                action = { vm.deleteRecurring(r.id) }
+            )
+        ) { confirmingDelete = null }
+    }
 }
 
 @Composable
@@ -1049,9 +1088,13 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
     var restorePass by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<BackupPreview?>(null) }
     var previewError by remember { mutableStateOf("") }
+    var confirmingImport by remember { mutableStateOf(false) }
     var showPassDialog by remember { mutableStateOf(false) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { u -> if (u != null) vm.exportCsv(u, onMsg) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.importCsv(u, onMsg) }
+    val startImport = {
+        importer.launch(arrayOf("text/*", "application/vnd.ms-excel", "application/octet-stream"))
+    }
     val restorer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) restoreUri = u }
     val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u ->
         if (u != null) {
@@ -1108,9 +1151,8 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MonoButton("Export CSV", { onConfirm("Export transactions to CSV") { export.launch("arthak-${LocalDate.now()}.csv") } })
                     MonoButton("Import CSV", {
-                        onConfirm("Import transactions from CSV") {
-                            importer.launch(arrayOf("text/*", "application/vnd.ms-excel", "application/octet-stream"))
-                        }
+                        if (vm.prefs.lockEnabled.value) onConfirm("Import transactions from CSV") { startImport() }
+                        else confirmingImport = true
                     }, filled = false)
                 }
             }
@@ -1178,6 +1220,13 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
             }
         }
     }
+    if (confirmingImport) SettingsConfirmDialog(
+        SettingsConfirm(
+            title = "Import transactions from CSV?",
+            body = "Choose a CSV file to add its transactions to your ledger. Rows that fail validation are skipped and reported with their line numbers.",
+            confirmLabel = "Import", danger = false, action = startImport
+        )
+    ) { confirmingImport = false }
 }
 
 @Composable
@@ -1186,6 +1235,11 @@ private fun RecycleBinPage(
     onConfirm: (String, () -> Unit) -> Unit, onBack: () -> Unit
 ) {
     val deleted by vm.deletedTxns.collectAsState()
+    var pendingConfirm by remember { mutableStateOf<SettingsConfirm?>(null) }
+    fun confirmOrAsk(title: String, body: String, action: () -> Unit) {
+        if (vm.prefs.lockEnabled.value) onConfirm(title) { action() }
+        else pendingConfirm = SettingsConfirm(title, body, action = action)
+    }
     SubPage("Recycle bin", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1194,7 +1248,10 @@ private fun RecycleBinPage(
                         Modifier.weight(1f), color = L.text)
                     if (deleted.isNotEmpty()) Cap("Delete all forever",
                         Modifier.clickable {
-                            onConfirm("Delete everything in the recycle bin forever? This cannot be undone.") {
+                            confirmOrAsk(
+                                "Delete everything in the recycle bin?",
+                                "Every transaction in the recycle bin will be permanently removed. This cannot be undone."
+                            ) {
                                 vm.deleteAllDeletedForever { n -> onMsg("$n deleted forever") }
                             }
                         }.padding(8.dp), color = L.red)
@@ -1230,7 +1287,10 @@ private fun RecycleBinPage(
                         }.padding(8.dp), color = L.green)
                     Cap(if (isSplit) "Delete split" else "Delete",
                         Modifier.clickable {
-                            onConfirm(if (isSplit) "Delete split forever" else "Delete forever") {
+                            val title = if (isSplit) "Delete split forever" else "Delete forever"
+                            val body = if (isSplit) "Every row in this split will be permanently removed. This cannot be undone."
+                            else "This transaction will be permanently removed. This cannot be undone."
+                            confirmOrAsk(title, body) {
                                 vm.deleteDeletedForever(d.id)
                                 onMsg(if (isSplit) "Split deleted forever" else "Deleted forever")
                             }
@@ -1240,6 +1300,7 @@ private fun RecycleBinPage(
             }
         }
     }
+    pendingConfirm?.let { req -> SettingsConfirmDialog(req) { pendingConfirm = null } }
 }
 
 private fun historyLabel(h: ChangeHistory): String = when (h.entity) {

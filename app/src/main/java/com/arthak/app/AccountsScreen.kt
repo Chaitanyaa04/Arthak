@@ -788,7 +788,7 @@ fun ConfirmDeleteAccountDialog(account: Account, onConfirm: () -> Unit, onDismis
         SheetHeader("Delete ${account.name}?", "Ordinary transactions go to the Recycle Bin; other changes are permanent", onDismiss)
         SheetSection("What happens", "Nothing is destroyed silently.") {
             Text(
-                "Ordinary transactions move to the Recycle Bin, so they can be restored later. Settlement records stay in your history so group and event debts keep their money trail. The account is archived and hidden from pickers. Repeating entries and pending prompts for this account will be removed.",
+                "Ordinary transactions move to the Recycle Bin, so they can be restored later. Settlement and transfer records stay in your history so debts and account balances keep their money trail. The account is archived and hidden from pickers. Repeating entries and pending prompts for this account will be removed.",
                 color = L.muted, fontSize = 13.sp, lineHeight = 19.sp
             )
         }

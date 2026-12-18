@@ -6,7 +6,6 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.floor
 
@@ -122,6 +121,7 @@ class Repository(private val db: AppDatabase) {
     }
 
     suspend fun save(t: Txn): Long = db.withTransaction {
+        LedgerRules.requireValid(t)
         val row = linked(t)
         if (row.id == 0L) {
             val stamped = if (row.createdAt == 0L) row.copy(createdAt = System.currentTimeMillis()) else row
@@ -321,7 +321,11 @@ class Repository(private val db: AppDatabase) {
     }
 
     suspend fun deleteAccount(id: Long) = db.withTransaction {
-        d.allTxns().filter { (it.accountId == id || it.toAccountId == id) && !PeopleMath.isSettlement(it) }.forEach { t ->
+        // Archiving keeps transfer and settlement rows as audit history for balances and debts.
+        d.allTxns().filter {
+            (it.accountId == id || it.toAccountId == id) &&
+                !PeopleMath.isSettlement(it) && it.type != "TRANSFER"
+        }.forEach { t ->
             d.insertDeletedTxn(t.asDeleted())
             record("TXN", t.id, "DELETE", t.asJson().toString())
             adjustTripSpent(t, -t.amount)
@@ -645,6 +649,7 @@ class Repository(private val db: AppDatabase) {
         d.deleteCategory(name, kind)
         if (kind == "EXPENSE") {
             d.deleteBudget(name)
+            d.deleteBudget(DAY_PREFIX + name)
             // A deleted head takes its monthly commitment rows with it, so a later head with the
             // same name never inherits a stale amount.
             d.deleteCommitments(name)
@@ -678,7 +683,9 @@ class Repository(private val db: AppDatabase) {
         require(clean != name) { "Choose a different name." }
         require(d.categoryByName(name, kind) != null) { "Head not found." }
         require(d.categoryByName(clean, kind) == null) { "A head with that name already exists." }
-        val budgets = d.allBudgets().filter { it.name == name || it.name == DAY_PREFIX + name }
+        val budgets = if (kind == "EXPENSE") {
+            d.allBudgets().filter { it.name == name || it.name == DAY_PREFIX + name }
+        } else emptyList()
         budgets.forEach { b ->
             val next = if (b.name == name) clean else DAY_PREFIX + clean
             require(d.allBudgets().none { it.name == next }) { "A budget with that name already exists." }
@@ -687,10 +694,12 @@ class Repository(private val db: AppDatabase) {
         d.renameTxnCategory(name, kind, clean)
         d.renameDeletedTxnCategory(name, kind, clean)
         d.renameRecurringCategory(name, kind, clean)
-        d.renameCommitments(name, clean)
-        budgets.forEach { b ->
-            d.deleteBudget(b.name)
-            d.upsertBudget(b.copy(name = if (b.name == name) clean else DAY_PREFIX + clean))
+        if (kind == "EXPENSE") {
+            d.renameCommitments(name, clean)
+            budgets.forEach { b ->
+                d.deleteBudget(b.name)
+                d.upsertBudget(b.copy(name = if (b.name == name) clean else DAY_PREFIX + clean))
+            }
         }
         record("HEAD", 0L, "RENAME", JSONObject().put("kind", kind).put("from", name).put("to", clean).toString())
     }
@@ -1065,68 +1074,48 @@ class Repository(private val db: AppDatabase) {
         list.size
     }
 
-    suspend fun importCsv(cr: ContentResolver, uri: Uri): Int = withContext(Dispatchers.IO) {
+    suspend fun importCsv(cr: ContentResolver, uri: Uri): LedgerRules.CsvImportResult = withContext(Dispatchers.IO) {
         val text = cr.openInputStream(uri)!!.use { readTextBounded(it) }.removePrefix("\uFEFF")
-        val rows = parseCsv(text).drop(1).filter { it.size >= 10 }.take(50_000)
-        val accs = d.allAccounts().associateBy { it.name.lowercase() }.toMutableMap()
-        var n = 0
+        val rows = LedgerRules.parseCsvRows(text).drop(1)
+            .filterNot { row -> row.cells.all { it.isBlank() } }
+            .take(50_000)
+        val accs = d.allAccounts().associateBy { it.name.trim().take(100).lowercase() }.toMutableMap()
+        val rejected = mutableListOf<LedgerRules.CsvReject>()
+        var imported = 0
         db.withTransaction {
-            suspend fun accId(name: String): Long {
-                val clean = name.trim().take(100)
+            suspend fun accId(clean: String): Long {
                 val key = clean.lowercase()
                 accs[key]?.let { return it.id }
                 val id = d.insertAccount(Account(name = clean, type = "BANK"))
                 accs[key] = Account(id, clean, "BANK")
                 return id
             }
-            for (r in rows) {
-                val amt = r[2].trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: continue
-                val date = try { LocalDate.parse(r[0].trim()).atStartOfDay(zone).toInstant().toEpochMilli() } catch (e: Exception) { continue }
-                val type = r[1].trim().uppercase()
-                if (type !in listOf("EXPENSE", "INCOME", "TRANSFER") || r[6].isBlank()) continue
-                val imported = Txn(
-                    type = type, amount = amt,
-                    merchant = r[3].take(120), note = r[4].take(500),
-                    category = r[5].ifBlank { "Other" }.take(80), date = date,
-                    accountId = accId(r[6]),
-                    toAccountId = if (r[7].isNotBlank()) accId(r[7]) else null,
-                    tag = r[8].take(60), excludeFromBudget = r[9].trim().equals("true", true)
-                )
-                // An imported expense in a Committed head settles that month like a typed one.
-                d.insert(linked(imported))
-                if (type != "TRANSFER") d.insertCategory(Category(r[5].ifBlank { "Other" }.take(80), if (type == "INCOME") "INCOME" else "EXPENSE"))
-                n++
+            for (row in rows) {
+                when (val parsed = LedgerRules.parseCsvTxn(row.cells, zone)) {
+                    is LedgerRules.CsvParsed.Invalid ->
+                        rejected += LedgerRules.CsvReject(row.line, parsed.reason)
+                    is LedgerRules.CsvParsed.Valid -> {
+                        val p = parsed.txn
+                        // Validate the whole row before creating any missing accounts for it.
+                        val fromId = accId(p.account)
+                        val toId = p.toAccount?.let { accId(it) }
+                        val importedTxn = Txn(
+                            type = p.type, amount = p.amount,
+                            merchant = p.merchant, note = p.note,
+                            category = p.category, date = p.date,
+                            accountId = fromId, toAccountId = toId,
+                            tag = p.tag, excludeFromBudget = p.excludeFromBudget
+                        )
+                        // An imported expense in a Committed head settles that month like a typed one.
+                        d.insert(linked(importedTxn))
+                        if (p.type != "TRANSFER") d.insertCategory(Category(p.category, if (p.type == "INCOME") "INCOME" else "EXPENSE"))
+                        imported++
+                    }
+                }
             }
         }
-        n
+        LedgerRules.CsvImportResult(imported, rejected)
     }
-}
-
-fun parseCsv(text: String): List<List<String>> {
-    val rows = mutableListOf<List<String>>()
-    var row = mutableListOf<String>()
-    val sb = StringBuilder()
-    var inQ = false
-    var i = 0
-    while (i < text.length) {
-        val ch = text[i]
-        if (inQ) {
-            if (ch == '"') {
-                if (i + 1 < text.length && text[i + 1] == '"') { sb.append('"'); i++ } else inQ = false
-            } else sb.append(ch)
-        } else {
-            when (ch) {
-                '"' -> inQ = true
-                ',' -> { row.add(sb.toString()); sb.clear() }
-                '\n' -> { row.add(sb.toString()); sb.clear(); rows.add(row); row = mutableListOf() }
-                '\r' -> {}
-                else -> sb.append(ch)
-            }
-        }
-        i++
-    }
-    if (sb.isNotEmpty() || row.isNotEmpty()) { row.add(sb.toString()); rows.add(row) }
-    return rows
 }
 
 fun nextDate(ms: Long, freq: String): Long {

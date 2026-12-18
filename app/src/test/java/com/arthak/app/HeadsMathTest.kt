@@ -20,4 +20,15 @@ class HeadsMathTest {
         )
         assertEquals(listOf("First", "Later"), HeadsMath.visible(cats).map { it.name })
     }
+
+    @Test
+    fun renamingAnExpenseHeadMovesItsMonthlyOnlyChoice() {
+        assertEquals(
+            setOf("Eating", "Gym"),
+            HeadsMath.renameMonthlyOnly(setOf("Food", "Gym"), "Food", "  Eating  ", "EXPENSE")
+        )
+        assertEquals(setOf("Gym"), HeadsMath.renameMonthlyOnly(setOf("Gym"), "Food", "Eating", "EXPENSE"))
+        assertEquals(setOf("Food"), HeadsMath.renameMonthlyOnly(setOf("Food"), "Food", "Salary", "INCOME"))
+        assertEquals(setOf("Food"), HeadsMath.renameMonthlyOnly(setOf("Food"), "Food", "   ", "EXPENSE"))
+    }
 }
