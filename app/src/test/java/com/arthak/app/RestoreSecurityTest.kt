@@ -131,6 +131,35 @@ class RestoreSecurityTest {
     }
 
     @Test
+    fun cooldownAllowsTenSecondsToTenMinutesAndKeepsSavedValuesValid() {
+        val fake = FakeSharedPreferences()
+        val prefs = AppPrefs(fake)
+        assertEquals(120, prefs.cooldownSec.value)
+
+        prefs.setCooldown(5)
+        assertEquals(10, prefs.cooldownSec.value)
+        assertEquals(10_000L, prefs.cooldownMs())
+        prefs.setCooldown(900)
+        assertEquals(600, prefs.cooldownSec.value)
+        assertEquals(600_000L, prefs.cooldownMs())
+
+        // Previously saved values inside the old 30-300 s range stay unchanged and persist.
+        prefs.setCooldown(300)
+        assertEquals(300, prefs.cooldownSec.value)
+        assertEquals(300, AppPrefs(fake).cooldownSec.value)
+        fake.edit().putInt("cooldown", 180).apply()
+        assertEquals(180, AppPrefs(fake).cooldownSec.value)
+        fake.edit().putInt("cooldown", 450).apply()
+        assertEquals(450, AppPrefs(fake).cooldownSec.value)
+
+        // Corrupt or out-of-range saved values still clamp to the new bounds.
+        fake.edit().putInt("cooldown", 5).apply()
+        assertEquals(10, AppPrefs(fake).cooldownSec.value)
+        fake.edit().putInt("cooldown", 1200).apply()
+        assertEquals(600, AppPrefs(fake).cooldownSec.value)
+    }
+
+    @Test
     fun notificationPromptedPersistsOnceSet() {
         val fake = FakeSharedPreferences()
         val prefs = AppPrefs(fake)

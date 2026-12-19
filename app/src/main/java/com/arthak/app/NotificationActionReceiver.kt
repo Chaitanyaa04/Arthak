@@ -28,10 +28,12 @@ class NotificationActionReceiver : BroadcastReceiver() {
             return
         }
         when (i.action) {
-            Extras.ACTION_IGNORE, Extras.ACTION_WRONG, Extras.ACTION_DISMISS -> {
+            Extras.ACTION_IGNORE, Extras.ACTION_WRONG -> {
                 cancelNotice()
                 if (pid > 0L) async(c) { it.dao().deletePending(pid) }
             }
+            // Swiping a prompt away only hides its notice; the stored row stays for later logging.
+            Extras.ACTION_DISMISS -> cancelNotice()
             // Evening check-in: confirm a zero-spend day (keeps the streak alive).
             Extras.ACTION_NO_SPEND -> {
                 cancelNotice()

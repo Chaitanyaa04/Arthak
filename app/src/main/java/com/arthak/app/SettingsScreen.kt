@@ -330,7 +330,7 @@ private fun AppearancePage(vm: MainViewModel, onBack: () -> Unit) {
                     Chip("−₹1,250", !parens) { p.setParenNegatives(false) }
                     Chip("(₹1,250)", parens) { p.setParenNegatives(true) }
                 }
-                CapInfo("Daily safe-to-spend", "A small guide on Ledger. It never changes your data.", color = L.text)
+                CapInfo("Safe today", "A small guide on Ledger. It never changes your data.", color = L.text)
                 SwitchRow("Show daily card", showDaily) { p.setShowDailyCard(it) }
                 SwitchRow("Haptic feedback", haptics) { p.setHaptics(it) }
             }
@@ -805,8 +805,8 @@ private fun CategoriesPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: (
     deleting?.let { c ->
         AppSheet(onDismiss = { deleting = null }, heightFraction = 0.48f) {
             SheetHeader("Delete “${c.name}”?", "Past entries stay untouched", { deleting = null })
-            SheetSection("What happens", "Only this head's setup is removed.") {
-                Text("Past transactions stay unchanged. Its icon, order and hidden state will be removed.",
+            SheetSection("What happens", "Past transactions stay untouched.") {
+                Text("Its budget, daily cap and commitments are removed, along with its icon, order and hidden state.",
                     color = L.muted, fontSize = 13.sp, lineHeight = 18.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1335,7 +1335,7 @@ private fun historyLabel(h: ChangeHistory): String = when (h.entity) {
         else -> "Transaction changed"
     }
     "ACCOUNT" -> if (h.action == "BALANCE_ADJUST") "Balance adjusted" else "Account archived"
-    "HEAD" -> "Head renamed"
+    "HEAD" -> if (h.action == "BUDGET") "Head budget changed" else "Head renamed"
     "PERSON" -> when (h.action) { "CREATE" -> "Person added"; "DELETE" -> "Person removed"; else -> "Person edited" }
     "GROUP" -> if (h.action == "CREATE") "Occasion added" else "Occasion removed"
     "GROUP_DEBT" -> "Shared expense settled"
@@ -1349,7 +1349,7 @@ private fun historySummary(h: ChangeHistory): String {
     fun text(key: String) = o.optString(key, "").takeIf { it.isNotBlank() && it != "null" }
     fun money(key: String) = o.optDouble(key, Double.NaN).takeIf { it.isFinite() }?.let { inr(it) }
     var name: String? = null
-    for (key in listOf("merchant", "name", "title", "category")) {
+    for (key in listOf("merchant", "name", "title", "category", "head")) {
         val found = text(key)
         if (found != null) { name = found; break }
     }
@@ -1357,7 +1357,7 @@ private fun historySummary(h: ChangeHistory): String {
     return when {
         h.entity == "ACCOUNT" && h.action == "BALANCE_ADJUST" ->
             "From ${money("from") ?: "?"} to ${money("to") ?: "?"}"
-        h.entity == "HEAD" -> "From ${text("from") ?: "?"} to ${text("to") ?: "?"}"
+        h.entity == "HEAD" && h.action == "RENAME" -> "From ${text("from") ?: "?"} to ${text("to") ?: "?"}"
         h.entity == "GROUP" -> listOfNotNull(name, amount?.let { "Total $it" }).joinToString(" · ")
         h.entity == "PERSON" -> name ?: ""
         h.entity == "TRIP" -> listOfNotNull(name, amount?.let { "Expense $it" }).joinToString(" · ")
@@ -1581,7 +1581,7 @@ private fun UpdatesPage(
         title = { Text("Try early-access builds?", color = L.text, fontSize = 18.sp) },
         text = {
             Text(
-                "Developer builds are early-access betas of the same app. You see new features sooner, sometimes with rough edges. Nothing extra is turned on: same privacy, same permissions, no high-risk or technical setup. They do update more often and carry a higher version code, so going back to a normal build needs a fresh install.",
+                "Developer builds are early-access betas of the same app. You see new features sooner, sometimes with rough edges. Nothing extra is turned on: same privacy, same permissions, no high-risk or technical setup. They do update more often and carry a higher version code, so going back to a normal build needs a fresh install. Back up first.",
                 color = L.muted, fontSize = 14.sp, lineHeight = 20.sp
             )
         },

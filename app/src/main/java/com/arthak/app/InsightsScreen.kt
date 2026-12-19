@@ -1230,7 +1230,7 @@ private fun Modifier.insightCardOutline(slot: RowSlot, color: Color, radius: Dp)
     }
 
 @Composable
-private fun DayCardHeader(date: Long, net: Double, paren: Boolean) {
+internal fun DayCardHeader(date: Long, net: Double, paren: Boolean) {
     val shape = insightShape(RowSlot.FIRST)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(insightCardFill())
@@ -1343,12 +1343,12 @@ private fun SwipeHideBox(
 }
 
 @Composable
-private fun InsightDayRow(
+internal fun InsightDayRow(
     t: Txn, names: Map<Long, String>, people: Map<Long, String>, slot: RowSlot,
-    hidden: Boolean = false, onOpen: () -> Unit, onHide: () -> Unit, onUnhide: () -> Unit = {}
+    hidden: Boolean = false, onOpen: () -> Unit, onHide: (() -> Unit)? = null, onUnhide: () -> Unit = {}
 ) {
     val shape = insightShape(slot)
-    SwipeHideBox(hidden, shape, onHide, onUnhide) {
+    val row = @Composable {
         Column(
             Modifier.fillMaxWidth().clip(shape).background(insightCardFill())
                 .insightCardOutline(slot, L.dayCardBorder, INSIGHT_CARD_RADIUS)
@@ -1359,6 +1359,8 @@ private fun InsightDayRow(
             }
         }
     }
+    // Insights rows swipe to hide from analytics; Budget reuses the card without that gesture.
+    if (onHide == null) row() else SwipeHideBox(hidden, shape, onHide, onUnhide) { row() }
 }
 
 @Composable

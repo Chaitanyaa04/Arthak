@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +67,7 @@ private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val nudges by vm.prefs.budgetNudges.collectAsState()
     val openWarningMonth by vm.prefs.openWarningMonth.collectAsState()
     val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
+    val paren by vm.prefs.parenNegatives.collectAsState()
     val accs by vm.accounts.collectAsState()
     val peopleNames by vm.peopleNames.collectAsState()
     val trips by vm.trips.collectAsState()
@@ -246,7 +248,8 @@ private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
             head = title,
             periodLabel = BudgetCopy.THIS_MONTH,
             txns = monthTxns,
-            names = names, people = peopleNames, tripNames = tripNames,
+            names = names, people = peopleNames,
+            paren = paren,
             note = when {
                 isEverythingElse -> BudgetCopy.EVERYTHING_ELSE_THIS_MONTH
                 else -> summary.committedRows.firstOrNull { it.head.name == head }
@@ -924,8 +927,9 @@ private fun SafeHeadChoiceRow(row: DayHeadRow, onToggle: () -> Unit) {
 @Composable
 fun HeadTransactionsSheet(
     head: String, periodLabel: String, txns: List<Txn>,
-    names: Map<Long, String>, people: Map<Long, String>, tripNames: Map<Long, String>,
-    note: String?, onOpen: (Txn) -> Unit, onEditCap: () -> Unit, onDismiss: () -> Unit
+    names: Map<Long, String>, people: Map<Long, String>,
+    note: String?, onOpen: (Txn) -> Unit, onEditCap: () -> Unit, onDismiss: () -> Unit,
+    paren: Boolean = false
 ) {
     // The list is already the exact set of rows behind Spent; count and total come from it.
     val net = txns.sumOf { if (it.isRefund) -it.myAmount else it.myAmount }
@@ -997,14 +1001,23 @@ fun HeadTransactionsSheet(
                     )
                 }
             } else {
-                sorted.groupBy { it.date }.entries.forEach { (date, list) ->
-                    item(key = "bh-$date") { DayHeaderRow(date, pad = 18.dp) }
-                    items(list, key = { "bt-${it.id}" }) { t ->
-                        TxnRow(
-                            t, names, people, tripNames,
-                            onClick = { onOpen(t) }, onDelete = {}, canDelete = false
-                        )
+                // Same day cards and rounded transaction rows as the Insights drill sheet.
+                val days = sorted.groupBy { it.date }.entries.toList()
+                days.forEachIndexed { dayIndex, (date, list) ->
+                    item(key = "bh-$date") {
+                        Box(Modifier.padding(horizontal = 20.dp)) {
+                            DayCardHeader(date, dayNet(list), paren)
+                        }
                     }
+                    itemsIndexed(list, key = { _, t -> "bt-${t.id}" }) { i, t ->
+                        Box(Modifier.padding(horizontal = 20.dp)) {
+                            InsightDayRow(
+                                t, names, people, dayRowSlot(i, list.size),
+                                onOpen = { onOpen(t) }, onHide = null
+                            )
+                        }
+                    }
+                    if (dayIndex != days.lastIndex) item(key = "bg-$date") { Spacer(Modifier.height(12.dp)) }
                 }
             }
         }

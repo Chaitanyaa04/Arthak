@@ -258,13 +258,12 @@ object ReminderNotifier {
                 .putExtra(Extras.PENDING, pid),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        // Swiping the notification away is the same decision as Ignore; without this the
-        // stored prompt would linger under "Unlogged payments" with no notification left.
+        // Swiping the notification away hides only the notice; the stored prompt stays under
+        // "Unlogged payments" so it can still be logged or ignored later.
         val dismiss = PendingIntent.getBroadcast(
             c, pendingRequestCode(pid, 4),
             Intent(c, NotificationActionReceiver::class.java).setAction(Extras.ACTION_DISMISS).setPackage(c.packageName)
-                .putExtra(Extras.TOKEN, token).putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.NOTIF_TAG, tag)
-                .putExtra(Extras.PENDING, pid),
+                .putExtra(Extras.TOKEN, token).putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.NOTIF_TAG, tag),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 

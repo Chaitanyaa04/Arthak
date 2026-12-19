@@ -39,7 +39,7 @@ object Extras {
     /** Kept only so an old, already-posted notification still resolves to Ignore. */
     const val ACTION_WRONG = "com.arthak.app.WRONG_CALL"
     const val ACTION_IGNORE = "com.arthak.app.IGNORE"
-    /** Swiping a prompt away means it was not a payment: drop the stored row too. */
+    /** Swiping a prompt away hides only its notice; the stored row stays for later logging. */
     const val ACTION_DISMISS = "com.arthak.app.DISMISS_PROMPT"
 }
 
@@ -174,8 +174,8 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
     val hasBackupPassphrase = MutableStateFlow(!sp.getString("bp_ct", "").isNullOrBlank())
     val lastBackup = MutableStateFlow(sp.getLong("lastbackup", 0L))
     val backupFiles = MutableStateFlow(loadBackupFiles())
-    /** Per-app guard after a prompt: 30 s to 5 min, in 30 s steps. */
-    val cooldownSec = MutableStateFlow(((sp.getInt("cooldown", 120)).coerceIn(30, 300) / 30) * 30)
+    /** Per-app guard after a prompt: 10 s to 10 min. Saved values inside that range stay valid. */
+    val cooldownSec = MutableStateFlow(sp.getInt("cooldown", 120).coerceIn(10, 600))
     /** Payment reminders start on by default; onboarding "No thanks" persists an opt-out. */
     val remindersEnabled = MutableStateFlow(sp.getBoolean("reminders", true))
     val lastScan = MutableStateFlow(sp.getLong("lastscan", 0L))
@@ -406,7 +406,7 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
     }
     fun setLastBackup(v: Long) { lastBackup.value = v; sp.edit().putLong("lastbackup", v).apply() }
     fun setCooldown(v: Int) {
-        val next = (v.coerceIn(30, 300) / 30) * 30
+        val next = v.coerceIn(10, 600)
         cooldownSec.value = next
         sp.edit().putInt("cooldown", next).apply()
     }
