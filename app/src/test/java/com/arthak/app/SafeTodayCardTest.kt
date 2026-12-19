@@ -151,6 +151,42 @@ class SafeTodayCardTest {
     }
 
     @Test
+    fun dailyTargetLowersCardAndHowNumbersInBothModes() {
+        val heads = listOf(planned("Food", 6_000.0), committed("Bills", 8_000.0))
+        val before = mapOf("Food" to 2_000.0)
+        val capped = safeToday(
+            20_000.0, heads, emptySet(), before, emptyMap(), 30, 20,
+            dailyLimits = mapOf("Food" to 100.0)
+        )
+        assertTrue(capped.hasDailyTargets)
+        assertEquals(10_000L, capped.heads.single().dailyTargetPaise)
+
+        val raw = safe(20_000.0, heads, before = before, daysInMonth = 30, dayOfMonth = 20)
+        val rawPlanned = safeTodayCardState(raw, false)
+        val rawAdjusted = safeTodayCardState(raw, true)
+        val planned = safeTodayCardState(capped, false)
+        val adjusted = safeTodayCardState(capped, true)
+        assertEquals("₹6,000 ÷ 30d", rawPlanned.formulaMath)
+        assertEquals("₹200", rawPlanned.amountText)
+        assertEquals("₹100", planned.amountText)
+        assertEquals("₹3,000 ÷ 30d", planned.formulaMath)
+        assertEquals("₹100 left", planned.leftText)
+        assertEquals("₹363.63", rawAdjusted.amountText)
+        assertEquals("₹4,000 ÷ 11d", rawAdjusted.formulaMath)
+        assertEquals("₹100", adjusted.amountText)
+        assertEquals("₹1,100 ÷ 11d", adjusted.formulaMath)
+        assertEquals("₹100 left", adjusted.leftText)
+
+        val how = safeTodayHow(capped)
+        assertEquals("₹3,000", how.limitText)
+        assertEquals("₹1,100", how.remainingText)
+        assertEquals(planned.formulaMath, how.plannedDivisionText)
+        assertEquals(adjusted.formulaMath, how.adjustedDivisionText)
+        assertEquals(planned.amountText, how.plannedPerDayText)
+        assertEquals(adjusted.amountText, how.adjustedPerDayText)
+    }
+
+    @Test
     fun compactLayoutTriggersOnNarrowWidthOrLargeFontScaleAndShrinksOneStep() {
         assertTrue(safeCardCompact(239f, 1.0f))
         assertFalse(safeCardCompact(240f, 1.0f))

@@ -131,13 +131,14 @@ fun LedgerScreen(
     // Home reads the same summary as Budgets, so the two can never disagree.
     val adjusted by vm.prefs.adjustedDaily.collectAsState()
     val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
+    val dailyLimits by vm.dailyLimits.collectAsState()
     val now = LocalDate.now()
     val headRows = remember(categories, budgets) { budgetHeads(categories, budgets) }
     val summary = remember(budgets, headRows, commitments, txns, now) {
         budgetSummary(budgets.firstOrNull { it.name == OVERALL }?.amount ?: 0.0, headRows, commitments, txns, now)
     }
-    val safe = remember(summary.budget, headRows, monthlyOnly, txns, now) {
-        safeTodaySummary(summary.budget, headRows, monthlyOnly, txns, now)
+    val safe = remember(summary.budget, headRows, monthlyOnly, txns, now, dailyLimits) {
+        safeTodaySummary(summary.budget, headRows, monthlyOnly, txns, now, dailyLimits = dailyLimits)
     }
 
     LazyColumn(modifier.fillMaxSize()) {

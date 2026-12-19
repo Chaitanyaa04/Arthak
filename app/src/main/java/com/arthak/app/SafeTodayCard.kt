@@ -241,7 +241,7 @@ private fun SafeTodayHowSheet(
     AppSheet(onDismiss = onDismiss, heightFraction = 0.88f) {
         SheetHeader(
             "How Safe today works",
-            "Only the selected Limit heads count. Each head's balance is divided by days.",
+            "Only the selected Limit heads count. Each head's share is divided by days, lowered by any daily target.",
             onDismiss
         )
         SheetSection("Counted heads") {
@@ -251,24 +251,36 @@ private fun SafeTodayHowSheet(
                     head.name,
                     "${leftTodayText(head.remainingPaise)} of ${rupeesNumberPaise(head.limitPaise)}"
                 )
+                if (head.dailyTargetPaise > 0L) {
+                    HowRow(
+                        BudgetCopy.DAILY_TARGET,
+                        "${rupeesPaise(head.dailyTargetPaise)}${BudgetCopy.DAILY_TARGET_SHARE_SUFFIX}"
+                    )
+                }
             }
             Text(
                 BudgetCopy.SAFE_TODAY_INFO,
                 color = L.muted, fontSize = 11.sp
             )
+            if (safe.hasDailyTargets) {
+                Text(
+                    BudgetCopy.SAFE_TODAY_TARGETS_INFO,
+                    color = L.muted, fontSize = 11.sp
+                )
+            }
             Text(
                 "Turn heads on or off in the Day tab below.",
                 color = L.muted, fontSize = 11.sp
             )
         }
         SheetSection("Planned · Limits over the month") {
-            HowRow("Counted Limits", how.limitText)
+            HowRow(if (safe.hasDailyTargets) BudgetCopy.LIMITS_AFTER_TARGETS else "Counted Limits", how.limitText)
             HowRow("Planned division", "${how.plannedDivisionText} = ${how.plannedPerDayText}/day")
             HowRow("Spent today", how.plannedSpentTodayText)
             HowRow("Left today", how.plannedLeftText, strong = true)
         }
         SheetSection("Adjusted · balances over days left") {
-            HowRow("Counted Limits", how.limitText)
+            HowRow(if (safe.hasDailyTargets) BudgetCopy.BALANCE_AFTER_TARGETS else "Counted Limits", how.limitText)
             HowRow("Spent before today", how.spentBeforeText)
             HowRow("Balance left", how.remainingText, strong = true)
             HowRow("Adjusted division", "${how.adjustedDivisionText} = ${how.adjustedPerDayText}/day")

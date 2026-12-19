@@ -316,7 +316,8 @@ fun safeTodaySummary(
     monthlyOnly: Set<String>,
     txns: List<Txn>,
     now: LocalDate = LocalDate.now(),
-    zone: ZoneId = ZoneId.systemDefault()
+    zone: ZoneId = ZoneId.systemDefault(),
+    dailyLimits: List<DailyLimit> = emptyList()
 ): SafeToday {
     val monthStart = now.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
     val todayStart = now.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -328,7 +329,8 @@ fun safeTodaySummary(
         spentBeforeTodayByHead = safeTodaySpendByHead(txns, monthStart, todayStart, heads, monthlyOnly),
         spentTodayByHead = safeTodaySpendByHead(txns, todayStart, tomorrowStart, heads, monthlyOnly),
         daysInMonth = now.lengthOfMonth(),
-        dayOfMonth = now.dayOfMonth
+        dayOfMonth = now.dayOfMonth,
+        dailyLimits = dailyLimitsForMonth(dailyLimits, monthKey(now))
     )
 }
 

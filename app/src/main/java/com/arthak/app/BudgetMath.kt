@@ -20,10 +20,34 @@ data class SafeTodayHead(
     val spentBeforeTodayPaise: Long,
     val spentTodayPaise: Long,
     /** Limit minus spend before today; negative when this head is already over its Limit. */
-    val remainingPaise: Long
+    val remainingPaise: Long,
+    /** Manual daily target for this head, or 0 when none is set. */
+    val dailyTargetPaise: Long = 0L
 ) {
     /** Limit minus all spend in this head this month, including today. */
     fun remainingTodayPaise(): Long = remainingPaise - spentTodayPaise
+}
+
+/** Saved daily targets key by yyyy-MM so a row can stand from its month onward. */
+private val DAILY_LIMIT_MONTH_RE = Regex("\\d{4}-(0[1-9]|1[0-2])")
+
+fun validDailyLimitMonth(month: String): Boolean = DAILY_LIMIT_MONTH_RE.matches(month)
+
+/** Latest saved daily target per head for [month], so a target stands until it is cleared. */
+fun dailyLimitsForMonth(rows: List<DailyLimit>, month: String): Map<String, Double> =
+    rows.asSequence()
+        .filter { it.month <= month && it.amount.isFinite() && it.amount > 0.0 }
+        .groupBy { it.head }
+        .mapValues { (_, list) -> list.maxByOrNull { it.month }!!.amount }
+
+/**
+ * A manual daily target can only lower a head's derived share. In paise: cap the base at
+ * target × days so dividing by days still gives the lower per-day number.
+ */
+fun cappedDailyBasePaise(basePaise: Long, divisor: Long, targetPaise: Long): Long {
+    if (targetPaise <= 0L || divisor <= 0L) return basePaise
+    val targetBase = if (targetPaise > Long.MAX_VALUE / divisor) Long.MAX_VALUE else targetPaise * divisor
+    return minOf(basePaise, targetBase)
 }
 
 /**
@@ -49,18 +73,22 @@ data class SafeToday(
     val daysLeft: Int,
     val plannedPaise: Long,
     val adjustedPaise: Long,
-    val heads: List<SafeTodayHead>
+    val heads: List<SafeTodayHead>,
+    /** Monthly bases after daily targets; never above the raw Limits or remaining balances. */
+    val plannedBasisPaise: Long = limitPaise,
+    val adjustedBasisPaise: Long = remainingBeforeTodayPaise
 ) {
     val hasBudget: Boolean get() = budgetPaise > 0L
     val hasCountedHeads: Boolean get() = heads.isNotEmpty()
     val countedHeads: List<String> get() = heads.map { it.name }
     val nothingLeftInHeads: Boolean get() = remainingBeforeTodayPaise == 0L
+    val hasDailyTargets: Boolean get() = heads.any { it.dailyTargetPaise > 0L }
 
     fun perDayPaise(adjusted: Boolean): Long = if (adjusted) adjustedPaise else plannedPaise
 
     /** The amount divided by the day count, shown beside the number and in the "How?" sheet. */
     fun basisPaise(adjusted: Boolean): Long =
-        if (adjusted) remainingBeforeTodayPaise else limitPaise
+        if (adjusted) adjustedBasisPaise else plannedBasisPaise
 
     fun divisor(adjusted: Boolean): Int = if (adjusted) daysLeft else daysInMonth
 
@@ -71,6 +99,7 @@ data class SafeToday(
 /**
  * @param spentBeforeTodayByHead net spend this month before today, counted heads only.
  * @param spentTodayByHead net spend today, counted heads only.
+ * @param dailyLimits manual daily targets by head; each only lowers that head's derived share.
  */
 fun safeToday(
     budget: Double,
@@ -79,7 +108,8 @@ fun safeToday(
     spentBeforeTodayByHead: Map<String, Double>,
     spentTodayByHead: Map<String, Double>,
     daysInMonth: Int,
-    dayOfMonth: Int
+    dayOfMonth: Int,
+    dailyLimits: Map<String, Double> = emptyMap()
 ): SafeToday {
     val counted = countedSafeHeads(heads, monthlyOnly)
 
@@ -93,12 +123,16 @@ fun safeToday(
         val limit = toPaise(head.amount)
         val before = toPaise(spentBeforeTodayByHead[head.name] ?: 0.0)
         val today = toPaise(spentTodayByHead[head.name] ?: 0.0)
+        val target = dailyLimits[head.name]
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { toPaise(it) } ?: 0L
         SafeTodayHead(
             name = head.name,
             limitPaise = limit,
             spentBeforeTodayPaise = before,
             spentTodayPaise = today,
-            remainingPaise = limit - before
+            remainingPaise = limit - before,
+            dailyTargetPaise = target
         )
     }
     val limitTotal = rows.sumOf { it.limitPaise }
@@ -106,9 +140,18 @@ fun safeToday(
     val spentToday = rows.sumOf { it.spentTodayPaise }
     val remainingTotal = rows.sumOf { it.remainingPaise }.coerceAtLeast(0L)
 
+    val daysLong = days.toLong()
+    val daysLeftLong = daysLeft.toLong()
+    val plannedBasis = rows.sumOf {
+        cappedDailyBasePaise(it.limitPaise, daysLong, it.dailyTargetPaise)
+    }
+    val adjustedBasis = rows.sumOf {
+        cappedDailyBasePaise(it.remainingPaise, daysLeftLong, it.dailyTargetPaise)
+    }.coerceAtLeast(0L)
+
     val budgetPaise = toPaise(budget).coerceAtLeast(0L)
-    val planned = limitTotal / days
-    val adjusted = remainingTotal / daysLeft
+    val planned = plannedBasis / daysLong
+    val adjusted = adjustedBasis / daysLeftLong
 
     return SafeToday(
         budgetPaise = budgetPaise,
@@ -120,7 +163,9 @@ fun safeToday(
         daysLeft = daysLeft,
         plannedPaise = planned,
         adjustedPaise = adjusted,
-        heads = rows
+        heads = rows,
+        plannedBasisPaise = plannedBasis,
+        adjustedBasisPaise = adjustedBasis
     )
 }
 

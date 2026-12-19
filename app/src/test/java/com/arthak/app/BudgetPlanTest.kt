@@ -173,6 +173,17 @@ class BudgetPlanTest {
         // Not counted only lists Limits the user chose not to count, never Bills or Everything else.
         assertEquals(listOf("Gym"), notCountedHeadNames(heads, setOf("Gym", "EMI", "Fun", "Missing")))
         assertEquals(emptyList<String>(), notCountedHeadNames(heads, emptySet()))
+
+        // Standing daily targets ride along, ignoring non-positive values, and each row keeps
+        // the balance before today for the Adjusted division.
+        val withTargets = daySafeHeadRows(
+            heads, monthlyOnly, before, today,
+            mapOf("Food" to 150.0, "Gym" to -5.0, "EMI" to 50.0)
+        ).associateBy { it.name }
+        assertEquals(15_000L, withTargets.getValue("Food").dailyTargetPaise)
+        assertEquals(toPaise(5_000.0) - toPaise(1_000.0), withTargets.getValue("Food").remainingBeforeTodayPaise)
+        assertEquals(0L, withTargets.getValue("Gym").dailyTargetPaise)
+        assertFalse(withTargets.containsKey("EMI"))
     }
 
     @Test
@@ -259,6 +270,10 @@ class BudgetPlanTest {
             "Lower a limit",
             "Heads in Safe today",
             "Not counted",
+            "Tap to include or turn off a head. Touch and hold for a daily target.",
+            "Set a daily amount for this head. It can only lower this head's share of Safe today, never raise it.",
+            "It stays for later months until you clear it.",
+            "A daily target can only lower a head's share of Safe today, never raise it. It stays for later months until you clear it.",
             "Only Limit heads turned on for Safe today are included. Bills, Everything else and excluded heads never count.",
             "See Safe today under Budgets → Day"
         ).forEach { required ->
@@ -267,5 +282,6 @@ class BudgetPlanTest {
                 "Missing required Budget copy: $required"
             )
         }
+        assertTrue(BudgetCopy.safeTodayInfoPoints.contains(BudgetCopy.SAFE_TODAY_TARGETS_INFO))
     }
 }

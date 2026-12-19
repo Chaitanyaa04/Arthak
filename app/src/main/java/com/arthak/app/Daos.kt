@@ -74,6 +74,19 @@ interface LedgerDao {
     @Query("DELETE FROM budgets WHERE name = :name")
     suspend fun deleteBudget(name: String)
 
+    // daily limits: standing per-head targets, saved by month until cleared
+    @Query("SELECT * FROM daily_limits ORDER BY head, month")
+    fun dailyLimits(): Flow<List<DailyLimit>>
+    @Query("SELECT * FROM daily_limits ORDER BY head, month")
+    suspend fun allDailyLimits(): List<DailyLimit>
+    @Upsert suspend fun upsertDailyLimit(limit: DailyLimit)
+    @Query("DELETE FROM daily_limits WHERE head = :head")
+    suspend fun deleteDailyLimitsOfHead(head: String)
+    @Query("UPDATE OR REPLACE daily_limits SET head = :newName WHERE head = :oldName")
+    suspend fun renameDailyLimits(oldName: String, newName: String)
+    @Query("DELETE FROM daily_limits")
+    suspend fun clearDailyLimits()
+
     // commitments
     @Query("SELECT * FROM commitments ORDER BY month DESC, name COLLATE NOCASE") fun commitments(): Flow<List<Commitment>>
     @Query("SELECT * FROM commitments") suspend fun allCommitments(): List<Commitment>

@@ -1,5 +1,6 @@
 package com.arthak.app
 
+import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -216,6 +217,156 @@ class BudgetMathTest {
         assertEquals(30_000L, s.plannedPaise)
         // Only the counted Food head is divided; Insurance is ignored.
         assertEquals(20_000L, s.adjustedPaise)
+    }
+
+    @Test
+    fun dailyLimitsForMonthUsesTheLatestSavedTargetAtOrBeforeTheMonth() {
+        val rows = listOf(
+            DailyLimit("Food", "2026-10", 100.0),
+            DailyLimit("Food", "2026-12", 150.0),
+            DailyLimit("Dining", "2026-11", 200.0),
+            DailyLimit("Food", "2027-01", 50.0),
+            DailyLimit("Zero", "2026-12", 0.0),
+            DailyLimit("Negative", "2026-12", -5.0),
+            DailyLimit("NotFinite", "2026-12", Double.NaN)
+        )
+        assertEquals(
+            mapOf("Food" to 150.0, "Dining" to 200.0),
+            dailyLimitsForMonth(rows, "2026-12")
+        )
+        assertEquals(
+            mapOf("Food" to 50.0, "Dining" to 200.0),
+            dailyLimitsForMonth(rows, "2027-02")
+        )
+        assertTrue(dailyLimitsForMonth(rows, "2026-09").isEmpty())
+        assertTrue(dailyLimitsForMonth(emptyList(), "2026-12").isEmpty())
+    }
+
+    @Test
+    fun validDailyLimitMonthAcceptsOnlyCalendarYearMonths() {
+        assertTrue(validDailyLimitMonth("2026-01"))
+        assertTrue(validDailyLimitMonth("2026-12"))
+        listOf("", "2026-00", "2026-13", "2026-1", "202612", "2026-12-01", "abcd-12").forEach {
+            assertFalse(validDailyLimitMonth(it), "expected invalid: $it")
+        }
+    }
+
+    @Test
+    fun dailyTargetOnlyLowersEachHeadsShareAndNeverRaisesIt() {
+        val heads = listOf(planned("Food", 5_000.0), planned("Dining", 3_000.0))
+        val raw = safeToday(30_000.0, heads, emptySet(), emptyMap(), emptyMap(), 30, 1)
+        assertEquals(26_666L, raw.plannedPaise) // 8000 / 30
+        assertEquals(26_666L, raw.adjustedPaise)
+        assertFalse(raw.hasDailyTargets)
+
+        // Food capped at ?100/day, Dining unchanged: (3000 + 3000) / 30.
+        val cappedFood = safeToday(
+            30_000.0, heads, emptySet(), emptyMap(), emptyMap(), 30, 1,
+            dailyLimits = mapOf("Food" to 100.0)
+        )
+        assertEquals(20_000L, cappedFood.plannedPaise)
+        assertEquals(20_000L, cappedFood.adjustedPaise)
+        assertEquals(600_000L, cappedFood.plannedBasisPaise)
+        assertEquals(10_000L, cappedFood.heads.first { it.name == "Food" }.dailyTargetPaise)
+        assertTrue(cappedFood.hasDailyTargets)
+
+        // Both heads capped: (100 + 50) x 30 / 30 = ?150/day.
+        val cappedBoth = safeToday(
+            30_000.0, heads, emptySet(), emptyMap(), emptyMap(), 30, 1,
+            dailyLimits = mapOf("Food" to 100.0, "Dining" to 50.0)
+        )
+        assertEquals(15_000L, cappedBoth.plannedPaise)
+
+        // A target above the head's own share cannot raise it.
+        val aboveShare = safeToday(
+            30_000.0, heads, emptySet(), emptyMap(), emptyMap(), 30, 1,
+            dailyLimits = mapOf("Food" to 500.0)
+        )
+        assertEquals(raw.plannedPaise, aboveShare.plannedPaise)
+        assertEquals(raw.adjustedPaise, aboveShare.adjustedPaise)
+        assertTrue(aboveShare.hasDailyTargets)
+
+        // Zero or non-finite targets are ignored.
+        val ignored = safeToday(
+            30_000.0, heads, emptySet(), emptyMap(), emptyMap(), 30, 1,
+            dailyLimits = mapOf("Food" to 0.0, "Dining" to Double.NaN)
+        )
+        assertEquals(raw.plannedPaise, ignored.plannedPaise)
+        assertFalse(ignored.hasDailyTargets)
+    }
+
+    @Test
+    fun dailyTargetLowersPlannedAndAdjustedIndependently() {
+        val heads = listOf(planned("Food", 5_000.0), planned("Dining", 3_000.0))
+        val before = mapOf("Food" to 1_000.0)
+        val raw = safeToday(30_000.0, heads, emptySet(), before, emptyMap(), 30, 20)
+        assertEquals(26_666L, raw.plannedPaise) // 8000 / 30
+        assertEquals(63_636L, raw.adjustedPaise) // (4000 + 3000) / 11
+
+        val s = safeToday(
+            30_000.0, heads, emptySet(), before, emptyMap(), 30, 20,
+            dailyLimits = mapOf("Food" to 100.0)
+        )
+        assertEquals(20_000L, s.plannedPaise) // (3000 capped + 3000) / 30
+        assertEquals(37_272L, s.adjustedPaise) // (1100 capped + 3000) / 11
+        assertEquals(600_000L, s.plannedBasisPaise)
+        assertEquals(410_000L, s.adjustedBasisPaise)
+
+        // ₹400/day is above both of Food's shares, so neither number can rise above raw.
+        val high = safeToday(
+            30_000.0, heads, emptySet(), before, emptyMap(), 30, 20,
+            dailyLimits = mapOf("Food" to 400.0)
+        )
+        assertEquals(raw.plannedPaise, high.plannedPaise)
+        assertEquals(raw.adjustedPaise, high.adjustedPaise)
+    }
+
+    @Test
+    fun perHeadShareHelpersMatchTheCapMath() {
+        assertEquals(16_666L, safeTodayHeadRawSharePaise(500_000L, 400_000L, false, 30, 11))
+        assertEquals(36_363L, safeTodayHeadRawSharePaise(500_000L, 400_000L, true, 30, 11))
+        assertEquals(10_000L, safeTodayHeadSharePaise(500_000L, 400_000L, 10_000L, false, 30, 11))
+        assertEquals(10_000L, safeTodayHeadSharePaise(500_000L, 400_000L, 10_000L, true, 30, 11))
+        assertEquals(16_666L, safeTodayHeadSharePaise(500_000L, 400_000L, 50_000L, false, 30, 11))
+        assertEquals(36_363L, safeTodayHeadSharePaise(500_000L, 400_000L, 50_000L, true, 30, 11))
+
+        assertEquals(999L, cappedDailyBasePaise(1_000L, 3L, 333L))
+        assertEquals(1_000L, cappedDailyBasePaise(1_000L, 3L, 0L))
+        assertEquals(1_000L, cappedDailyBasePaise(1_000L, 3L, -5L))
+        assertEquals(500L, cappedDailyBasePaise(500L, 30L, Long.MAX_VALUE))
+
+        assertEquals(BudgetCopy.DAILY_TARGET_LOWER_SHARE, dailyTargetEffectText(10_000L, 16_666L))
+        assertEquals(BudgetCopy.DAILY_TARGET_ABOVE_SHARE, dailyTargetEffectText(20_000L, 16_666L))
+        assertEquals(BudgetCopy.DAILY_TARGET_SAME_SHARE, dailyTargetEffectText(16_666L, 16_666L))
+        val lowered = dailyTargetRowText(10_000L, 16_666L)
+        assertTrue(lowered.startsWith(BudgetCopy.DAILY_TARGET_ROW_PREFIX))
+        assertTrue(lowered.endsWith(BudgetCopy.DAILY_TARGET_LOWERS_SUFFIX))
+        val unchanged = dailyTargetRowText(20_000L, 16_666L)
+        assertTrue(unchanged.endsWith(BudgetCopy.DAILY_TARGET_NO_CHANGE_SUFFIX))
+    }
+
+    @Test
+    fun safeTodaySummaryResolvesTargetsByMonthAndClearingRestoresTheRawShare() {
+        val now = LocalDate.of(2026, 12, 16)
+        val heads = listOf(planned("Food", 6_000.0), planned("Dining", 3_000.0))
+        val limits = listOf(
+            DailyLimit("Food", "2026-11", 120.0),
+            DailyLimit("Food", "2026-12", 150.0),
+            DailyLimit("Dining", "2027-01", 10.0)
+        )
+        val s = safeTodaySummary(20_000.0, heads, emptySet(), emptyList(), now, dailyLimits = limits)
+        // Food: min(6000, 150 x 31 = 4650) + Dining 3000 = 7650 / 31.
+        assertEquals(24_677L, s.plannedPaise)
+        // Food: min(6000, 150 x 16 = 2400) + Dining 3000 = 5400 / 16.
+        assertEquals(33_750L, s.adjustedPaise)
+        assertTrue(s.hasDailyTargets)
+        assertEquals(15_000L, s.heads.first { it.name == "Food" }.dailyTargetPaise)
+        assertEquals(0L, s.heads.first { it.name == "Dining" }.dailyTargetPaise)
+
+        val cleared = safeTodaySummary(20_000.0, heads, emptySet(), emptyList(), now, dailyLimits = emptyList())
+        assertEquals(29_032L, cleared.plannedPaise) // 9000 / 31
+        assertEquals(56_250L, cleared.adjustedPaise) // 9000 / 16
+        assertFalse(cleared.hasDailyTargets)
     }
 
     @Test

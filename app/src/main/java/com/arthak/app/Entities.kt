@@ -120,6 +120,18 @@ data class Commitment(
     val createdAt: Long = 0
 )
 
+/**
+ * A manual daily target for one expense head. A row stands from its month onward until the
+ * head's rows are cleared, and only lowers that head's derived Safe today share.
+ */
+@Entity(tableName = "daily_limits", primaryKeys = ["head", "month"])
+data class DailyLimit(
+    val head: String,
+    /** yyyy-MM in the device's time zone, when the target was last set. */
+    val month: String,
+    val amount: Double
+)
+
 /** A day you confirmed "no spending", so it still counts toward your streak. */
 @Entity(tableName = "daymarks")
 data class DayMark(@PrimaryKey val date: Long)

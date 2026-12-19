@@ -120,6 +120,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val orderedAccounts = combine(accounts, prefs.accountOrder) { all, order -> all.inDisplayOrder(order) }.eager(emptyList())
     val budgets = repo.budgets.eager(emptyList())
     val commitments = repo.commitments.eager(emptyList())
+    val dailyLimits = repo.dailyLimits.eager(emptyList())
     val pending = repo.pending.eager(emptyList())
     val recurring = repo.recurring.eager(emptyList())
     val categories = repo.categories.eager(emptyList())
@@ -483,6 +484,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repo.deleteAccount(id)
         syncCardDue()
     }
+    fun setDailyLimit(
+        head: String, amount: Double?, done: () -> Unit = {}, fail: (String) -> Unit = {}
+    ) = viewModelScope.launch {
+        runCatching { repo.setDailyLimit(head, amount) }
+            .onSuccess { done() }
+            .onFailure { fail(it.message ?: "Could not save the daily target.") }
+    }
+
     fun setBudget(name: String, amount: Double) = viewModelScope.launch { repo.setBudget(name, amount) }
 
     fun setOverallBudget(amount: Double, done: () -> Unit = {}, fail: (String) -> Unit = {}) = viewModelScope.launch {

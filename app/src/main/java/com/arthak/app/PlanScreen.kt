@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,7 +16,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -288,14 +290,17 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val txns by vm.txns.collectAsState()
     val budgets by vm.budgets.collectAsState()
     val categories by vm.categories.collectAsState()
+    val dailyLimits by vm.dailyLimits.collectAsState()
     val adjusted by vm.prefs.adjustedDaily.collectAsState()
     val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
 
     val now = LocalDate.now()
+    val month = monthKey(now)
     val budget = budgets.firstOrNull { it.name == OVERALL }?.amount ?: 0.0
     val heads = remember(categories, budgets) { budgetHeads(categories, budgets) }
-    val safe = remember(budget, heads, monthlyOnly, txns, now) {
-        safeTodaySummary(budget, heads, monthlyOnly, txns, now)
+    val targetByHead = remember(dailyLimits, month) { dailyLimitsForMonth(dailyLimits, month) }
+    val safe = remember(budget, heads, monthlyOnly, txns, now, dailyLimits) {
+        safeTodaySummary(budget, heads, monthlyOnly, txns, now, dailyLimits = dailyLimits)
     }
     val zone = java.time.ZoneId.systemDefault()
     val monthStart = remember(now) { now.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli() }
@@ -309,11 +314,16 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val todayByHead = remember(txns, heads, todayStart, tomorrowStart) {
         safeTodaySpendByHead(txns, todayStart, tomorrowStart, heads, emptySet())
     }
-    val rows = remember(heads, monthlyOnly, beforeByHead, todayByHead) {
-        daySafeHeadRows(heads, monthlyOnly, beforeByHead, todayByHead)
+    val rows = remember(heads, monthlyOnly, beforeByHead, todayByHead, targetByHead) {
+        daySafeHeadRows(heads, monthlyOnly, beforeByHead, todayByHead, targetByHead)
     }
+    val includedRows = remember(rows) { rows.filter { it.counted } }
+    val offRows = remember(rows) { rows.filterNot { it.counted } }
+    val daysInMonth = now.lengthOfMonth()
+    val daysLeft = (daysInMonth - now.dayOfMonth + 1).coerceAtLeast(1)
 
     var editingBudget by remember { mutableStateOf(false) }
+    var targetingRow by remember { mutableStateOf<DayHeadRow?>(null) }
 
     LazyColumn(modifier.fillMaxSize()) {
         item(key = "safe-today") {
@@ -342,9 +352,34 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
                 )
             }
         } else {
-            items(rows, key = { "dh-${it.name}" }) { row ->
-                SafeHeadChoiceRow(row) {
-                    vm.prefs.setMonthlyOnlyHead(row.name, monthlyOnlyValueFor(!row.counted))
+            if (includedRows.isNotEmpty()) {
+                item(key = "day-included-heading") {
+                    DayGroupHeading(BudgetCopy.INCLUDED, includedRows.size)
+                }
+                items(includedRows, key = { "di-${it.name}" }) { row ->
+                    SafeHeadChoiceRow(
+                        row = row,
+                        adjusted = adjusted,
+                        daysInMonth = daysInMonth,
+                        daysLeft = daysLeft,
+                        onToggle = { vm.prefs.setMonthlyOnlyHead(row.name, monthlyOnlyValueFor(!row.counted)) },
+                        onLongPress = { targetingRow = row }
+                    )
+                }
+            }
+            if (offRows.isNotEmpty()) {
+                item(key = "day-off-heading") {
+                    DayGroupHeading(BudgetCopy.OFF, offRows.size)
+                }
+                items(offRows, key = { "do-${it.name}" }) { row ->
+                    SafeHeadChoiceRow(
+                        row = row,
+                        adjusted = adjusted,
+                        daysInMonth = daysInMonth,
+                        daysLeft = daysLeft,
+                        onToggle = { vm.prefs.setMonthlyOnlyHead(row.name, monthlyOnlyValueFor(!row.counted)) },
+                        onLongPress = { targetingRow = row }
+                    )
                 }
             }
         }
@@ -352,6 +387,32 @@ private fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     }
 
     if (editingBudget) BudgetAmountSheet(vm, budget, null) { editingBudget = false }
+
+    targetingRow?.let { row ->
+        DailyTargetSheet(
+            vm = vm,
+            row = row,
+            adjusted = adjusted,
+            daysInMonth = daysInMonth,
+            daysLeft = daysLeft,
+            onDismiss = { targetingRow = null }
+        )
+    }
+}
+
+@Composable
+private fun DayGroupHeading(label: String, count: Int) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Cap(label, color = L.muted)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            count.toString(), color = L.muted, fontSize = 11.sp,
+            style = TextStyle(fontFeatureSettings = "tnum")
+        )
+    }
 }
 
 private data class HeadEdit(
@@ -882,11 +943,30 @@ private fun HeadBudgetSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SafeHeadChoiceRow(row: DayHeadRow, onToggle: () -> Unit) {
+private fun SafeHeadChoiceRow(
+    row: DayHeadRow,
+    adjusted: Boolean,
+    daysInMonth: Int,
+    daysLeft: Int,
+    onToggle: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    val rawShare = safeTodayHeadRawSharePaise(
+        row.limitPaise, row.remainingBeforeTodayPaise, adjusted, daysInMonth, daysLeft
+    )
     Column {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onToggle)
+            Modifier.fillMaxWidth()
+                .combinedClickable(
+                    onClick = onToggle,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPress()
+                    }
+                )
                 .padding(horizontal = 24.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -909,15 +989,98 @@ private fun SafeHeadChoiceRow(row: DayHeadRow, onToggle: () -> Unit) {
                     color = if (row.remainingPaise < 0L) L.warn else L.muted,
                     fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+                if (row.dailyTargetPaise > 0L) {
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        dailyTargetRowText(row.dailyTargetPaise, rawShare),
+                        color = L.muted, fontSize = 11.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
-            Switch(
-                checked = row.counted,
-                onCheckedChange = { onToggle() },
-                colors = appSwitchColors()
-            )
+            IncludedPill(row.counted)
         }
         Hairline()
+    }
+}
+
+@Composable
+private fun IncludedPill(counted: Boolean) {
+    val shape = RoundedCornerShape(50)
+    val fill = if (counted) L.accent.copy(alpha = 0.12f) else Color.Transparent
+    val line = if (counted) L.accent.copy(alpha = 0.35f) else L.border
+    val ink = if (counted) L.accent else L.muted
+    Box(
+        Modifier.clip(shape).background(fill).border(1.dp, line, shape)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            if (counted) BudgetCopy.INCLUDED else BudgetCopy.OFF,
+            color = ink, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun DailyTargetSheet(
+    vm: MainViewModel,
+    row: DayHeadRow,
+    adjusted: Boolean,
+    daysInMonth: Int,
+    daysLeft: Int,
+    onDismiss: () -> Unit
+) {
+    var amount by remember(row.name, row.dailyTargetPaise) {
+        mutableStateOf(if (row.dailyTargetPaise > 0L) fmtAmt(row.dailyTargetPaise / 100.0) else "")
+    }
+    var error by remember(row.name) { mutableStateOf<String?>(null) }
+    val rawShare = safeTodayHeadRawSharePaise(
+        row.limitPaise, row.remainingBeforeTodayPaise, adjusted, daysInMonth, daysLeft
+    )
+    val parsed = amount.trim().toDoubleOrNull()
+    val targetPaise = parsed
+        ?.takeIf { it.isFinite() && it > 0.0 && it <= 1_000_000_000.0 }
+        ?.let { toPaise(it) } ?: 0L
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.62f) {
+        SheetHeader(row.name, BudgetCopy.DAILY_TARGET_HELP, onDismiss)
+        SheetSection(BudgetCopy.DAILY_TARGET, BudgetCopy.DAILY_TARGET_STAYS) {
+            Field(
+                BudgetCopy.DAILY_TARGET_LABEL, amount,
+                { amount = cleanAmount(it); error = null },
+                kb = KeyboardType.Decimal
+            )
+            Text(
+                BudgetCopy.DAILY_TARGET_SHARE_PREFIX + rupeesPaise(rawShare) +
+                    BudgetCopy.DAILY_TARGET_SHARE_SUFFIX,
+                color = L.muted, fontSize = 12.sp,
+                style = TextStyle(fontFeatureSettings = "tnum")
+            )
+            if (targetPaise > 0L) {
+                Text(
+                    dailyTargetEffectText(targetPaise, rawShare),
+                    color = if (targetPaise < rawShare) L.text else L.muted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+        if (error != null) Text(error!!, color = L.red, fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton(BudgetCopy.CLEAR, {
+                vm.setDailyLimit(row.name, null, done = onDismiss, fail = { error = it })
+            }, Modifier.weight(1f).heightIn(min = 48.dp), filled = false)
+            MonoButton(BudgetCopy.SAVE, {
+                val value = amount.trim().toDoubleOrNull()
+                when {
+                    value == null || !value.isFinite() || value <= 0.0 ->
+                        error = BudgetCopy.DAILY_TARGET_EMPTY_ERROR
+                    value > 1_000_000_000.0 -> error = BudgetCopy.DAILY_TARGET_TOO_LARGE
+                    else -> vm.setDailyLimit(row.name, value, done = onDismiss, fail = { error = it })
+                }
+            }, Modifier.weight(1f).heightIn(min = 48.dp))
+        }
     }
 }
 

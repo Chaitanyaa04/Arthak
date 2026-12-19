@@ -28,6 +28,7 @@ class Repository(private val db: AppDatabase) {
     val accounts = d.accounts()
     val budgets = d.budgets()
     val commitments = d.commitments()
+    val dailyLimits = d.dailyLimits()
     val pending = d.pending()
     val recurring = d.recurring()
     val categories = d.categories()
@@ -446,6 +447,28 @@ class Repository(private val db: AppDatabase) {
         )
     }
 
+    /**
+     * Saves or clears one head's standing daily target. A target only lowers that head's derived
+     * Safe today share and stands from this month onward until cleared. Clearing removes every
+     * saved month for the head so later months return to the plain monthly share.
+     */
+    suspend fun setDailyLimit(
+        head: String, amount: Double?, month: String = monthKey()
+    ) = db.withTransaction {
+        val row = d.categoryByName(head, "EXPENSE") ?: throw IllegalArgumentException("Head not found.")
+        if (amount == null || !amount.isFinite() || amount <= 0.0) {
+            d.deleteDailyLimitsOfHead(row.name)
+            record("HEAD", 0L, "DAILY_TARGET", JSONObject().put("head", row.name).put("cleared", true).toString())
+            return@withTransaction
+        }
+        require(validDailyLimitMonth(month)) { "Invalid month." }
+        val clean = round2(amount.coerceIn(0.0, 1_000_000_000.0))
+        require(clean > 0.0) { "Enter a daily target above zero." }
+        d.upsertDailyLimit(DailyLimit(head = row.name, month = month, amount = clean))
+        record("HEAD", 0L, "DAILY_TARGET", JSONObject().put("head", row.name).put("month", month)
+            .put("amount", clean).toString())
+    }
+
     /** Keep a head's role and amount but stop counting it toward the budget. */
     suspend fun setHeadExcluded(name: String, excluded: Boolean) = db.withTransaction {
         val head = d.categoryByName(name, "EXPENSE") ?: return@withTransaction
@@ -650,6 +673,7 @@ class Repository(private val db: AppDatabase) {
         if (kind == "EXPENSE") {
             d.deleteBudget(name)
             d.deleteBudget(DAY_PREFIX + name)
+            d.deleteDailyLimitsOfHead(name)
             // A deleted head takes its monthly commitment rows with it, so a later head with the
             // same name never inherits a stale amount.
             d.deleteCommitments(name)
@@ -696,6 +720,7 @@ class Repository(private val db: AppDatabase) {
         d.renameRecurringCategory(name, kind, clean)
         if (kind == "EXPENSE") {
             d.renameCommitments(name, clean)
+            d.renameDailyLimits(name, clean)
             budgets.forEach { b ->
                 d.deleteBudget(b.name)
                 d.upsertBudget(b.copy(name = if (b.name == name) clean else DAY_PREFIX + clean))

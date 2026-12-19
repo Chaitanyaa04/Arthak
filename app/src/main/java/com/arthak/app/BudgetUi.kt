@@ -67,14 +67,33 @@ object BudgetCopy {
     const val LOWER_A_LIMIT = "Lower a limit"
 
     const val TODAY_COUNTED_HEADS = "Heads in Safe today"
-    const val DAY_HEADS_HELP = "Turn a Limit on or off here. Only turned-on heads count in Safe today."
+    const val DAY_HEADS_HELP = "Tap to include or turn off a head. Touch and hold for a daily target."
     const val NOT_COUNTED = "Not counted"
+    const val INCLUDED = "Included"
+    const val OFF = "Off"
     const val NO_COUNTED_HEADS = "Turn on a Limit head for Safe today, or set a Limit in the Month tab."
     const val NOTHING_LEFT_IN_HEADS = "Nothing left in counted heads"
     const val SAFE_TODAY_INFO = "Only Limit heads turned on for Safe today are included. Bills, Everything else and excluded heads never count."
     const val SAFE_TODAY_PLANNED_INFO = "Planned: each counted head's Limit is divided by the days in the month."
     const val SAFE_TODAY_ADJUSTED_INFO = "Adjusted: each counted head's balance left is divided by the days left in the month."
     const val SAFE_TODAY_REFER_INFO = "See Safe today under Budgets → Day for each head's balance and to turn heads on or off."
+    const val SAFE_TODAY_TARGETS_INFO = "A daily target can only lower a head's share of Safe today, never raise it. It stays for later months until you clear it."
+    const val DAILY_TARGET = "Daily target"
+    const val DAILY_TARGET_LABEL = "Daily target (INR)"
+    const val DAILY_TARGET_HELP = "Set a daily amount for this head. It can only lower this head's share of Safe today, never raise it."
+    const val DAILY_TARGET_STAYS = "It stays for later months until you clear it."
+    const val DAILY_TARGET_SHARE_PREFIX = "This head's share is "
+    const val DAILY_TARGET_SHARE_SUFFIX = "/day"
+    const val DAILY_TARGET_ABOVE_SHARE = "Above this head's share, so Safe today stays the same."
+    const val DAILY_TARGET_LOWER_SHARE = "This lowers this head's share of Safe today."
+    const val DAILY_TARGET_SAME_SHARE = "Same as this head's share."
+    const val DAILY_TARGET_ROW_PREFIX = "Daily target "
+    const val DAILY_TARGET_LOWERS_SUFFIX = " · lowers share"
+    const val DAILY_TARGET_NO_CHANGE_SUFFIX = " · no change"
+    const val DAILY_TARGET_EMPTY_ERROR = "Enter an amount above zero."
+    const val DAILY_TARGET_TOO_LARGE = "That amount is too large."
+    const val LIMITS_AFTER_TARGETS = "Limits after daily targets"
+    const val BALANCE_AFTER_TARGETS = "Balance left after daily targets"
     const val LIMIT_USED = "This limit is used."
     const val MOST_LIMIT_USED = "Most of this limit is used."
     const val GOT_IT = "Got it"
@@ -107,8 +126,13 @@ object BudgetCopy {
         BUDGET, BUDGET_EXCLUDED, EXCLUDE_FROM_BUDGET, CLEAR, SAVE, CLEAR_HELPS,
         COUNT_IN_SAFE_TODAY, COUNT_HELP,
         OVER_BUDGET_PREFIX, OVER_BUDGET_SUFFIX, RAISE_BUDGET_PREFIX, LOWER_A_LIMIT,
-        TODAY_COUNTED_HEADS, DAY_HEADS_HELP, NOT_COUNTED, NO_COUNTED_HEADS, NOTHING_LEFT_IN_HEADS,
+        TODAY_COUNTED_HEADS, DAY_HEADS_HELP, NOT_COUNTED, INCLUDED, OFF, NO_COUNTED_HEADS, NOTHING_LEFT_IN_HEADS,
         SAFE_TODAY_INFO, SAFE_TODAY_PLANNED_INFO, SAFE_TODAY_ADJUSTED_INFO, SAFE_TODAY_REFER_INFO,
+        SAFE_TODAY_TARGETS_INFO, DAILY_TARGET, DAILY_TARGET_LABEL, DAILY_TARGET_HELP, DAILY_TARGET_STAYS,
+        DAILY_TARGET_SHARE_PREFIX, DAILY_TARGET_SHARE_SUFFIX, DAILY_TARGET_ABOVE_SHARE,
+        DAILY_TARGET_LOWER_SHARE, DAILY_TARGET_SAME_SHARE, DAILY_TARGET_ROW_PREFIX,
+        DAILY_TARGET_LOWERS_SUFFIX, DAILY_TARGET_NO_CHANGE_SUFFIX, DAILY_TARGET_EMPTY_ERROR,
+        DAILY_TARGET_TOO_LARGE, LIMITS_AFTER_TARGETS, BALANCE_AFTER_TARGETS,
         LIMIT_USED, MOST_LIMIT_USED, GOT_IT,
         THIS_MONTH, SPENT, EVERYTHING_ELSE_THIS_MONTH, NO_ENTRIES_PREFIX, EDIT_HEAD,
         LAST_MONTH_PREFIX, USE_PREFIX, PAID, TO_GO, SPENT_SUFFIX, LEFT_SUFFIX, OVER_SUFFIX,
@@ -116,14 +140,19 @@ object BudgetCopy {
     )
 
     val dayTabStrings: List<String> = listOf(
-        SAFE_TODAY, TODAY_COUNTED_HEADS, DAY_HEADS_HELP, NOT_COUNTED, NO_COUNTED_HEADS,
+        SAFE_TODAY, TODAY_COUNTED_HEADS, DAY_HEADS_HELP, NOT_COUNTED, INCLUDED, OFF, NO_COUNTED_HEADS,
         NOTHING_LEFT_IN_HEADS, SAFE_TODAY_INFO, SAFE_TODAY_PLANNED_INFO,
-        SAFE_TODAY_ADJUSTED_INFO, SAFE_TODAY_REFER_INFO,
+        SAFE_TODAY_ADJUSTED_INFO, SAFE_TODAY_REFER_INFO, SAFE_TODAY_TARGETS_INFO,
+        DAILY_TARGET, DAILY_TARGET_LABEL, DAILY_TARGET_HELP, DAILY_TARGET_STAYS,
+        DAILY_TARGET_SHARE_PREFIX, DAILY_TARGET_SHARE_SUFFIX, DAILY_TARGET_ABOVE_SHARE,
+        DAILY_TARGET_LOWER_SHARE, DAILY_TARGET_SAME_SHARE, DAILY_TARGET_ROW_PREFIX,
+        DAILY_TARGET_LOWERS_SUFFIX, DAILY_TARGET_NO_CHANGE_SUFFIX, DAILY_TARGET_EMPTY_ERROR,
+        DAILY_TARGET_TOO_LARGE, LIMITS_AFTER_TARGETS, BALANCE_AFTER_TARGETS,
         CLEAR, SAVE, COUNT_IN_SAFE_TODAY, COUNT_HELP
     )
 
     val safeTodayInfoPoints: List<String> = listOf(
-        SAFE_TODAY_PLANNED_INFO, SAFE_TODAY_ADJUSTED_INFO, SAFE_TODAY_REFER_INFO
+        SAFE_TODAY_PLANNED_INFO, SAFE_TODAY_ADJUSTED_INFO, SAFE_TODAY_TARGETS_INFO, SAFE_TODAY_REFER_INFO
     )
 
     val allStrings: List<String> = (monthTabStrings + dayTabStrings).distinct()
@@ -216,7 +245,11 @@ data class DayHeadRow(
     val counted: Boolean,
     val limitPaise: Long,
     val remainingPaise: Long,
-    val todayPaise: Long
+    val todayPaise: Long,
+    /** Limit minus spend before today; the base Adjusted divides over days left. */
+    val remainingBeforeTodayPaise: Long = remainingPaise + todayPaise,
+    /** Standing manual daily target for this head, or 0 when none is set. */
+    val dailyTargetPaise: Long = 0L
 )
 
 /** Every Limit head that can count in Safe today, so the Day tab can toggle it directly. */
@@ -231,19 +264,25 @@ fun daySafeHeadRows(
     heads: List<MonthHead>,
     monthlyOnly: Set<String>,
     beforeByHead: Map<String, Double>,
-    todayByHead: Map<String, Double>
+    todayByHead: Map<String, Double>,
+    dailyLimits: Map<String, Double> = emptyMap()
 ): List<DayHeadRow> {
     val counted = countedSafeHeads(heads, monthlyOnly).map { it.name }.toSet()
     return selectableSafeHeads(heads).map { h ->
         val limit = toPaise(h.amount)
         val before = toPaise(beforeByHead[h.name] ?: 0.0)
         val today = toPaise(todayByHead[h.name] ?: 0.0)
+        val target = dailyLimits[h.name]
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { toPaise(it) } ?: 0L
         DayHeadRow(
             name = h.name,
             counted = h.name in counted,
             limitPaise = limit,
             remainingPaise = limit - before - today,
-            todayPaise = today
+            todayPaise = today,
+            remainingBeforeTodayPaise = limit - before,
+            dailyTargetPaise = target
         )
     }
 }

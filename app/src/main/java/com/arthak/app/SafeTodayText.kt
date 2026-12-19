@@ -89,6 +89,39 @@ fun countsInSafeToday(monthlyOnly: Set<String>, head: String): Boolean = head !i
 /** Value written to monthlyOnlyHeads when "Count in Safe today" is toggled. */
 fun monthlyOnlyValueFor(countInSafeToday: Boolean): Boolean = !countInSafeToday
 
+/** One head's per-day share before any manual daily target is applied. */
+fun safeTodayHeadRawSharePaise(
+    limitPaise: Long, remainingBeforeTodayPaise: Long,
+    adjusted: Boolean, daysInMonth: Int, daysLeft: Int
+): Long {
+    val divisor = (if (adjusted) daysLeft else daysInMonth).coerceAtLeast(1).toLong()
+    val base = if (adjusted) remainingBeforeTodayPaise else limitPaise
+    return (base / divisor).coerceAtLeast(0L)
+}
+
+/** One head's per-day share after its manual daily target only lowers it, never raises it. */
+fun safeTodayHeadSharePaise(
+    limitPaise: Long, remainingBeforeTodayPaise: Long, dailyTargetPaise: Long,
+    adjusted: Boolean, daysInMonth: Int, daysLeft: Int
+): Long {
+    val divisor = (if (adjusted) daysLeft else daysInMonth).coerceAtLeast(1).toLong()
+    val base = if (adjusted) remainingBeforeTodayPaise else limitPaise
+    return (cappedDailyBasePaise(base, divisor, dailyTargetPaise) / divisor).coerceAtLeast(0L)
+}
+
+/** The effect a manual daily target has against a head's own share, for calm sheet feedback. */
+fun dailyTargetEffectText(targetPaise: Long, sharePerDayPaise: Long): String = when {
+    targetPaise < sharePerDayPaise -> BudgetCopy.DAILY_TARGET_LOWER_SHARE
+    targetPaise > sharePerDayPaise -> BudgetCopy.DAILY_TARGET_ABOVE_SHARE
+    else -> BudgetCopy.DAILY_TARGET_SAME_SHARE
+}
+
+/** Compact row note showing a head's standing daily target and whether it lowers the share. */
+fun dailyTargetRowText(targetPaise: Long, sharePerDayPaise: Long): String =
+    BudgetCopy.DAILY_TARGET_ROW_PREFIX + rupeesPaise(targetPaise) + BudgetCopy.DAILY_TARGET_SHARE_SUFFIX +
+        if (targetPaise < sharePerDayPaise) BudgetCopy.DAILY_TARGET_LOWERS_SUFFIX
+        else BudgetCopy.DAILY_TARGET_NO_CHANGE_SUFFIX
+
 enum class SafeTodayCardKind { NO_BUDGET, NO_HEADS, READY }
 
 data class SafeTodayCardState(
