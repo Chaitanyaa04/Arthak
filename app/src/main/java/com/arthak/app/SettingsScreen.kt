@@ -491,7 +491,10 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                     Cap("Usage access ready", color = L.green)
                 }
                 if (!Perms.notificationPermission(ctx)) {
-                    MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
+                    MonoButton("Allow notifications", {
+                        p.setNotificationPrompted(true)
+                        notif.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }, filled = false)
                 } else if (!notifOk) {
                     MonoButton("Open notification settings", { ctx.openSafely(Perms.notificationSettings(ctx)) }, filled = false)
                 }

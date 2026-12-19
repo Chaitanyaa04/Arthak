@@ -250,7 +250,10 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                                 }
                                 if (wantReminders) {
                                     UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { openUsageAccess(ctx) })
-                                    if (Build.VERSION.SDK_INT >= 33 && !Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
+                                    if (Build.VERSION.SDK_INT >= 33 && !Perms.notificationPermission(ctx)) MonoButton("Allow notifications", {
+                                        vm.prefs.setNotificationPrompted(true)
+                                        notif.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }, filled = false)
                                     else if (!notifOk) MonoButton("Open notification settings", {
                                         ctx.openSafely(Perms.notificationSettings(ctx))
                                     }, filled = false)
@@ -278,7 +281,12 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                 if (step > 0) MonoButton("Back", { step-- }, filled = false) else Spacer(Modifier.width(1.dp))
                 MonoButton(if (step == last) "Start tracking" else if (step == 2 && !wantReminders) "Continue without reminders" else "Continue", {
                     when {
-                        step == last -> onDone()
+                        step == last -> {
+                            // Leaving onboarding without granting means the user skipped or
+                            // denied it here; do not immediately ask again from the Shell.
+                            if (wantReminders && !Perms.notificationPermission(ctx)) vm.prefs.setNotificationPrompted(true)
+                            onDone()
+                        }
                         step == 2 && wantReminders && !noticeSeen -> { advanceAfterNotice = true; showWatchNotice = true }
                         else -> step++
                     }

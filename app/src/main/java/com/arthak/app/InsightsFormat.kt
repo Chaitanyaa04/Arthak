@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /**
@@ -18,6 +19,46 @@ private val DAY_MONTH = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
 private fun monthShort(d: LocalDate): String = MONTH_SHORT.format(d)
 private fun weekdayShort(d: LocalDate): String = WEEKDAY_SHORT.format(d)
+
+/**
+ * Running total balance across the selected period. The line begins at the accounts' opening
+ * balances plus everything recorded before the period, so it matches the Accounts tab instead of
+ * starting at zero. Income, spend and people rows all move it; transfers net to zero overall.
+ * Points are oldest to newest and sampled weekly (more widely only for very long ranges).
+ */
+internal fun balanceTrendSeries(
+    txns: List<Txn>,
+    openingBalance: Double,
+    from: Long,
+    to: Long,
+    now: LocalDate = LocalDate.now(),
+    zone: ZoneId = ZoneId.systemDefault()
+): List<Pair<String, Double>> {
+    if (txns.isEmpty()) return emptyList()
+    fun startOfDay(d: LocalDate): Long = d.atStartOfDay(zone).toInstant().toEpochMilli()
+    val last = if (to <= 0L) now else inclusiveEnd(from, to, zone).coerceAtMost(now)
+    val first = when {
+        from > 0L -> Instant.ofEpochMilli(from).atZone(zone).toLocalDate()
+        else -> txns.minOf { it.date }.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+    }.coerceAtMost(last)
+    val opening = openingBalance + txns.filter { it.date < startOfDay(first) }.sumOf { it.accountDelta() }
+    val byDate = txns.filter { it.date >= startOfDay(first) }.groupBy { it.date }
+    val span = ChronoUnit.DAYS.between(first, last).toInt()
+    if (span < 0) return emptyList()
+    val step = if (span / 7 <= 260) 7 else span / 260 + 1
+    val anchor = span / step * step
+    val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+    var balance = opening
+    var cursor = first
+    return (anchor downTo 0 step step).map { back ->
+        val d = last.minusDays(back.toLong())
+        while (!cursor.isAfter(d)) {
+            balance += byDate[startOfDay(cursor)]?.sumOf { it.accountDelta() } ?: 0.0
+            cursor = cursor.plusDays(1)
+        }
+        fmt.format(d) to balance
+    }
+}
 
 /** The last day actually covered by a half-open [from, to) millisecond range. */
 internal fun inclusiveEnd(from: Long, to: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate {

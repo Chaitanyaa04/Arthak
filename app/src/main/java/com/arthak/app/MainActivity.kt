@@ -67,7 +67,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (vm.prefs.lockEnabled.value && vm.prefs.onboarded.value) vm.locked.value = true
+        if (vm.prefs.lockEnabled.value && vm.prefs.onboarded.value && !vm.locked.value) {
+            vm.locked.value = true
+            // A foreground intent does not trigger onStart, so prompt immediately instead of
+            // leaving the user on the lock screen until they tap Unlock. A stopped activity
+            // will authenticate from onStart instead.
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) authenticate()
+        }
         handle(intent)
     }
 
@@ -348,10 +354,13 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
 
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
-        // Permission is asked only after the first-run notification explainer, never on launch.
-        if (vm.prefs.remindersEnabled.value && vm.prefs.monitorNoticeSeen.value && !Perms.notifications(ctx)) {
-            if (!Perms.notificationPermission(ctx)) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
-            else ctx.openSafely(Perms.notificationSettings(ctx))
+        // Ask at most once, only after the first-run notification explainer. A skip or denial
+        // there is respected; Settings keeps an explicit button to enable notifications later.
+        val p = vm.prefs
+        if (p.remindersEnabled.value && p.monitorNoticeSeen.value &&
+            !p.notificationPrompted.value && !Perms.notificationPermission(ctx)) {
+            p.setNotificationPrompted(true)
+            notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
     BackHandler(enabled = showSettings) { showSettings = false; settingsStart = "home" }

@@ -237,6 +237,8 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
     val appAccounts = MutableStateFlow(loadAppAccounts())
     /** One-time explanation of the notification Android requires for instant prompts. */
     val monitorNoticeSeen = MutableStateFlow(sp.getBoolean("monitornotice", false))
+    /** Set once Android's notification permission request has been shown, so it is never re-asked. */
+    val notificationPrompted = MutableStateFlow(sp.getBoolean("notifprompted", false))
     /** True when Instant could not start and the quiet periodic scan is running as fallback. */
     val monitorFallback = MutableStateFlow(sp.getBoolean("monitorfallback", false))
 
@@ -583,6 +585,10 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
     fun setMonitorNoticeSeen(v: Boolean) {
         monitorNoticeSeen.value = v
         sp.edit().putBoolean("monitornotice", v).apply()
+    }
+    fun setNotificationPrompted(v: Boolean) {
+        notificationPrompted.value = v
+        sp.edit().putBoolean("notifprompted", v).apply()
     }
     fun setMonitorFallback(v: Boolean) {
         if (monitorFallback.value == v) return

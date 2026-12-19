@@ -234,6 +234,48 @@ class InsightsFormatTest {
         assertEquals(listOf(10.0, 30.0, 35.0), series.map { it.second })
     }
 
+    // ---- balance trend over the selected period ----
+
+    @Test
+    fun balanceTrendStartsFromOpeningAndPriorActivity() {
+        val now = LocalDate.of(2026, 12, 18)
+        val from = now.minusDays(14)
+        val to = now.plusDays(1)
+        fun at(d: LocalDate, amount: Double, id: Long) =
+            Txn(id = id, type = "INCOME", amount = amount, date = ms(d), accountId = 1)
+        val rows = listOf(
+            at(from.minusDays(3), 100.0, 1),
+            at(from, 10.0, 2),
+            at(now.minusDays(7), 20.0, 3),
+            at(now, 5.0, 4)
+        )
+        val series = balanceTrendSeries(rows, 1000.0, ms(from), ms(to), now, zone)
+        assertEquals(listOf("4 Dec", "11 Dec", "18 Dec"), series.map { it.first })
+        assertEquals(listOf(1110.0, 1130.0, 1135.0), series.map { it.second })
+    }
+
+    @Test
+    fun balanceTrendStillDrawsAPastCustomPeriod() {
+        val from = LocalDate.of(2026, 1, 1)
+        val to = from.plusDays(10)
+        val spend = Txn(id = 1, type = "EXPENSE", amount = 50.0, date = ms(LocalDate.of(2026, 1, 3)), accountId = 1)
+        val series = balanceTrendSeries(listOf(spend), 200.0, ms(from), ms(to), LocalDate.of(2026, 12, 18), zone)
+        assertTrue(series.size > 1)
+        assertEquals(150.0, series.last().second)
+    }
+
+    @Test
+    fun balanceTrendAllTimeUsesTheFirstEntryAndTransfersNetOut() {
+        val rows = listOf(
+            Txn(id = 1, type = "INCOME", amount = 500.0, date = ms(LocalDate.of(2026, 2, 1)), accountId = 1),
+            Txn(id = 2, type = "TRANSFER", amount = 200.0, date = ms(LocalDate.of(2026, 2, 2)), accountId = 1, toAccountId = 2),
+            Txn(id = 3, type = "EXPENSE", amount = 30.0, date = ms(LocalDate.of(2026, 2, 3)), accountId = 2)
+        )
+        val series = balanceTrendSeries(rows, 1000.0, 0L, ms(LocalDate.of(2026, 2, 10)), LocalDate.of(2026, 12, 18), zone)
+        assertEquals(listOf("2 Feb", "9 Feb"), series.map { it.first })
+        assertEquals(listOf(1500.0, 1470.0), series.map { it.second })
+    }
+
     // ---- totals ----
 
     private fun txn(type: String, amount: Double) =

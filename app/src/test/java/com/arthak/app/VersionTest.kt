@@ -43,6 +43,13 @@ class VersionTest {
     }
 
     @Test
+    fun oversizedNumericComponentsAreRejectedNotCrashing() {
+        assertFalse(Version.isNewer("v99999999999999999999.0.0", "1.4.0"))
+        assertFalse(Version.isNewer("v1.4.0", "99999999999999999999.0.0"))
+        assertFalse(Version.isNewer("dev-1.99999999999999999999.0", "1.4.0"))
+    }
+
+    @Test
     fun devTagsAreRecognised() {
         assertTrue(Version.isDevTag("dev-1.3.53"))
         assertTrue(Version.isDevTag("DEV-1.3.53"))

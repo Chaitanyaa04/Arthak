@@ -88,6 +88,7 @@ fun WatchNoticePage(onClose: () -> Unit) {
             ) != PackageManager.PERMISSION_GRANTED
         ) {
             // Permission first, then the channel page: a denied app cannot change a channel.
+            p.setNotificationPrompted(true)
             hideAfterPermission = true
             notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         } else {

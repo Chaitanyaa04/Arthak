@@ -18,7 +18,12 @@ object Version {
         return c.takeIf { NUMERIC.matches(it) }
     }
 
-    private fun nums(v: String): List<Int>? = core(v)?.split('.')?.map { it.toInt() }
+    private fun nums(v: String): List<Int>? {
+        val parts = core(v)?.split('.') ?: return null
+        // A tag like v99999999999.0.0 still matches the shape but overflows Int; treat it as
+        // malformed instead of letting NumberFormatException crash the update check.
+        return parts.map { it.toIntOrNull() ?: return null }
+    }
 
     fun isNewer(tag: String, current: String): Boolean {
         val a = nums(tag) ?: return false

@@ -131,6 +131,16 @@ class RestoreSecurityTest {
     }
 
     @Test
+    fun notificationPromptedPersistsOnceSet() {
+        val fake = FakeSharedPreferences()
+        val prefs = AppPrefs(fake)
+        assertFalse(prefs.notificationPrompted.value)
+        prefs.setNotificationPrompted(true)
+        assertTrue(prefs.notificationPrompted.value)
+        assertTrue(AppPrefs(fake).notificationPrompted.value)
+    }
+
+    @Test
     fun monitorFallbackPersists() {
         val fake = FakeSharedPreferences()
         val prefs = AppPrefs(fake)

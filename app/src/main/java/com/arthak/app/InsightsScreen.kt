@@ -210,7 +210,9 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         .mapValues { e -> e.value.sumOf { it.myAmount } }.toList().sortedByDescending { it.second }
     val tags = ex.filter { it.tag.isNotBlank() }.groupBy { "#" + it.tag.trim() }
         .mapValues { e -> e.value.sumOf { it.myAmount } }.toList().sortedByDescending { it.second }
-    val series = remember(ex) { trendSeries(ex, 90) }
+    val series = remember(visibleTxns, accs, lo, hi) {
+        balanceTrendSeries(visibleTxns, accs.sumOf { it.openingBalance }, lo, hi)
+    }
     val topCat = cats.firstOrNull(); val topMer = merchants.firstOrNull()
     val byDate = ex.groupBy { it.date }.mapValues { e -> e.value.sumOf { it.myAmount } }
     val busiest = byDate.maxByOrNull { it.value }
@@ -815,7 +817,8 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
                     selectedFlows = selectedFlows,
                     onToggleFlow = { f -> selectedFlows = if (f in selectedFlows) selectedFlows - f else selectedFlows + f },
                     lockHead = request.head != null, lockMerchant = request.merchant != null,
-                    allowAdjustments = request.includeAdjustments
+                    allowAdjustments = request.includeAdjustments,
+                    spendOnly = request.kind == DrillKind.WEEKLY_RHYTHM
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -826,8 +829,8 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
                 if (adj != 0.0) { Spacer(Modifier.height(8.dp)); Text("Adjustments net ${inrS(adj)} · excluded from spend analytics.", color = L.muted, fontSize = 12.sp) }
                 Spacer(Modifier.height(10.dp))
             }
-            if (request.kind == DrillKind.DAILY_AVERAGE) item { DailyAverageDetail(base, request.from, request.to) }
-            if (request.kind == DrillKind.WEEKLY_RHYTHM) item { WeeklyRhythmDetail(base) }
+            if (request.kind == DrillKind.DAILY_AVERAGE) item { DailyAverageDetail(filtered, request.from, request.to) }
+            if (request.kind == DrillKind.WEEKLY_RHYTHM) item { WeeklyRhythmDetail(filtered) }
             if (filtered.isEmpty()) item {
                 Text("Nothing matches these filters.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
             } else if (sort == "NEWEST" || sort == "OLDEST") {
@@ -919,6 +922,7 @@ private fun DrillFilters(
     lockHead: Boolean,
     lockMerchant: Boolean,
     allowAdjustments: Boolean = true,
+    spendOnly: Boolean = false,
 ) {
     var sortOpen by remember { mutableStateOf(false) }
     var filterOpen by remember { mutableStateOf(false) }
@@ -930,7 +934,7 @@ private fun DrillFilters(
         }
         selectedHeads.forEach { add(DrillChip(FilterKind.HEAD, it, it)) }
         selectedMerchants.forEach { add(DrillChip(FilterKind.MERCHANT, it, it)) }
-        selectedFlows.forEach { add(DrillChip(FilterKind.FLOW, it, flowLabel(it))) }
+        if (!spendOnly) selectedFlows.forEach { add(DrillChip(FilterKind.FLOW, it, flowLabel(it))) }
     }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -974,7 +978,7 @@ private fun DrillFilters(
                     if (accounts.isNotEmpty()) DrillMenuDimension("Account", selectedAccounts.size) { pickerKind = FilterKind.ACCOUNT }
                     if (!lockHead && heads.isNotEmpty()) DrillMenuDimension("Head", selectedHeads.size) { pickerKind = FilterKind.HEAD }
                     if (!lockMerchant && merchants.isNotEmpty()) DrillMenuDimension("Merchant", selectedMerchants.size) { pickerKind = FilterKind.MERCHANT }
-                    DrillMenuDimension("Flow", selectedFlows.size) { pickerKind = FilterKind.FLOW }
+                    if (!spendOnly) DrillMenuDimension("Flow", selectedFlows.size) { pickerKind = FilterKind.FLOW }
                 } else {
                     DrillMenuHeader(filterKindTitle(kind), showBack = true) { pickerKind = null }
                     Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
