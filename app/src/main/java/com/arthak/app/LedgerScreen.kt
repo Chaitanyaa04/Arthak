@@ -59,7 +59,11 @@ fun dayLabel(ms: Long): String {
 }
 
 /** Shared day-header format: "18 Dec · Fri · Today" / "16 Dec · Wed". */
-fun dayHeading(ms: Long): String = shortDayWithWeekday(ms)
+fun dayHeading(
+    ms: Long,
+    now: LocalDate = LocalDate.now(),
+    zone: ZoneId = ZoneId.systemDefault()
+): String = shortDayWithWeekday(ms, now, zone)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable

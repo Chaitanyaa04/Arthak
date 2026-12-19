@@ -187,7 +187,7 @@ class InsightsFormatTest {
         assertEquals("17 Dec · Thu · Yesterday", shortDayWithWeekday(ms(now.minusDays(1)), now, zone))
         assertEquals("16 Dec · Wed", shortDayWithWeekday(ms(now.minusDays(2)), now, zone))
         val today = LocalDate.now()
-        assertEquals(shortDayWithWeekday(ms(today), today, zone), dayHeading(ms(today)))
+        assertEquals(shortDayWithWeekday(ms(today), today, zone), dayHeading(ms(today), today, zone))
     }
 
     // ---- net pill ----
