@@ -183,7 +183,9 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val txns by vm.txns.collectAsState()
     val accs by vm.accounts.collectAsState()
     val peopleNames by vm.peopleNames.collectAsState()
+    val trips by vm.trips.collectAsState()
     val names = remember(accs) { accs.associate { it.id to it.name } }
+    val tripNames = remember(trips) { trips.associate { it.id to it.name } }
     var range by rememberSaveable { mutableIntStateOf(1) }
     var cFrom by rememberSaveable { mutableLongStateOf(0L) }
     var cTo by rememberSaveable { mutableLongStateOf(0L) }
@@ -377,14 +379,14 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         item { Spacer(Modifier.height(40.dp)) }
     }
 
-    drill?.let { d -> DrillSheet(d, visibleTxns, names, peopleNames, vm) { drill = null } }
+    drill?.let { d -> DrillSheet(d, visibleTxns, names, peopleNames, tripNames, vm) { drill = null } }
     if (periodSheet) CustomPeriodSheet(
         cFrom = cFrom, cTo = cTo,
         onApply = { f, t -> cFrom = f; cTo = t; range = RANGE_CUSTOM; periodSheet = false },
         onDismiss = { periodSheet = false }
     )
     if (hiddenSheet) HiddenInsightsSheet(
-        hidden = hiddenTxns, names = names, people = peopleNames,
+        hidden = hiddenTxns, names = names, people = peopleNames, tripNames = tripNames,
         onRestore = { vm.prefs.setInsightHidden(it, false) },
         onOpen = { hiddenSheet = false; if (!it.type.startsWith("PERSON")) vm.edit(it) },
         onDismiss = { hiddenSheet = false }
@@ -492,6 +494,7 @@ private fun CustomPeriodSheet(cFrom: Long, cTo: Long, onApply: (Long, Long) -> U
 @Composable
 private fun HiddenInsightsSheet(
     hidden: List<Txn>, names: Map<Long, String>, people: Map<Long, String>,
+    tripNames: Map<Long, String>,
     onRestore: (Txn) -> Unit, onOpen: (Txn) -> Unit, onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -526,8 +529,8 @@ private fun HiddenInsightsSheet(
                         val net = dayNet(list)
                         item(key = "hid-$date") { DayCardHeader(date, net, false) }
                         itemsIndexed(list, key = { _, t -> "hx-${t.id}" }) { i, t ->
-                            InsightDayRow(
-                                t, names, people, dayRowSlot(i, list.size), hidden = true,
+                            TxnDayRow(
+                                t, names, people, dayRowSlot(i, list.size), tripNames = tripNames, hidden = true,
                                 onOpen = { onOpen(t) }, onHide = {}, onUnhide = { onRestore(t) }
                             )
                         }
@@ -744,7 +747,7 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, String>, people: Map<Long, String>, vm: MainViewModel, onDismiss: () -> Unit) {
+private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, String>, people: Map<Long, String>, tripNames: Map<Long, String>, vm: MainViewModel, onDismiss: () -> Unit) {
     var sort by rememberSaveable(request.title, request.from, request.to, request.kind.name, request.includeAdjustments) { mutableStateOf("NEWEST") }
     var selectedFlows by rememberSaveable(request.title, request.from, request.to, request.kind.name, request.includeAdjustments) { mutableStateOf(listOf<String>()) }
     var selectedAccounts by rememberSaveable(request.title, request.from, request.to, request.kind.name, request.includeAdjustments) { mutableStateOf(listOf<Long>()) }
@@ -840,20 +843,26 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
                     val net = dayNet(list)
                     item(key = "day-$date") { DayCardHeader(date, net, paren) }
                     itemsIndexed(list, key = { _, t -> t.id }) { i, t ->
-                        InsightDayRow(
-                            t, names, people, dayRowSlot(i, list.size),
+                        TxnDayRow(
+                            t, names, people, dayRowSlot(i, list.size), tripNames = tripNames,
                             onOpen = { onOpen(t) }, onHide = { hideTarget = t }
                         )
                     }
                     if (dayIndex != days.lastIndex) item(key = "gap-$date") { Spacer(Modifier.height(12.dp)) }
                 }
             } else {
+                // Flat sorts are standalone rounded cards: 8 dp gaps, with the 20 dp sheet inset already applied.
                 itemsIndexed(filtered, key = { _, t -> t.id }) { i, t ->
-                    InsightFlatRow(
-                        t, names, people,
-                        divider = i != filtered.lastIndex,
-                        onOpen = { onOpen(t) }, onHide = { hideTarget = t }
-                    )
+                    Column {
+                        TxnCardItem(
+                            t, names, people, RowSlot.SINGLE, tripNames = tripNames, includeDate = true,
+                            onClick = { onOpen(t) },
+                            swipeEnabled = true, swipeLabel = swipeActionLabel(false),
+                            onSwipe = { hideTarget = t },
+                            swipeBackground = { HideSwipeBackground(false) }
+                        )
+                        if (i != filtered.lastIndex) Spacer(Modifier.height(8.dp))
+                    }
                 }
             }
         }
@@ -1135,245 +1144,6 @@ private fun WeeklyRhythmDetail(items: List<Txn>) {
 @Composable
 private fun SummaryBox(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
     Column(modifier.clip(RoundedCornerShape(12.dp)).background(L.surface).padding(horizontal = 12.dp, vertical = 10.dp)) { Cap(label); Spacer(Modifier.height(4.dp)); Num(value, size = 15.sp, color = color) }
-}
-
-private fun txnTitle(t: Txn, names: Map<Long, String>, people: Map<Long, String>): String = when (t.type) {
-    "TRANSFER" -> "${names[t.accountId] ?: "Account"} → ${t.toAccountId?.let { names[it] } ?: "Account"}"
-    "PERSON_OUT" -> "Lent to ${people[t.personId] ?: "someone"}"
-    "PERSON_IN" -> "Received from ${people[t.personId] ?: "someone"}"
-    "PERSON_ADJ" -> "${people[t.personId] ?: "Someone"} paid for you"
-    // Show the real transaction first: note, then merchant, and only fall back to the head.
-    else -> t.note.trim().ifBlank { t.merchant.trim() }.ifBlank { t.category }.ifBlank { "Entry" }
-}
-
-private fun txnSub(t: Txn, names: Map<Long, String>, grouped: Boolean): String =
-    rowSubtitleText(
-        dateMs = t.date, type = t.type, category = t.category,
-        accountName = names[t.accountId], excludeFromBudget = t.excludeFromBudget, grouped = grouped
-    )
-
-@Composable
-private fun PeriodLine(
-    t: Txn, names: Map<Long, String>, people: Map<Long, String>, grouped: Boolean,
-    onOpen: () -> Unit
-) {
-    val amount = if (t.type == "INCOME") t.amount else -t.myAmount
-    val title = txnTitle(t, names, people)
-    val sub = txnSub(t, names, grouped)
-    // Head icon on the left, description in the middle, amount on the right. No reserved
-    // gutter: with the eye moved into the swipe panel, content starts at the normal margin.
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        HeadTile(t.category, 36.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = L.text, fontSize = 14.sp, maxLines = 1)
-            Spacer(Modifier.height(2.dp))
-            Text(sub, color = L.muted, fontSize = 11.sp, maxLines = 1)
-        }
-        Spacer(Modifier.width(8.dp))
-        Num(inrS(amount), size = 14.sp, color = when { t.type == "INCOME" -> L.green; t.type == "EXPENSE" -> L.red; else -> L.muted })
-    }
-}
-
-private val INSIGHT_CARD_RADIUS = 12.dp
-
-private fun insightShape(slot: RowSlot): Shape = when (slot) {
-    RowSlot.SINGLE -> RoundedCornerShape(INSIGHT_CARD_RADIUS)
-    RowSlot.FIRST -> RoundedCornerShape(topStart = INSIGHT_CARD_RADIUS, topEnd = INSIGHT_CARD_RADIUS)
-    RowSlot.MIDDLE -> RectangleShape
-    RowSlot.LAST -> RoundedCornerShape(bottomStart = INSIGHT_CARD_RADIUS, bottomEnd = INSIGHT_CARD_RADIUS)
-}
-
-/** OLED keeps the screen black, so the card paints the screen colour; other themes use the fill. */
-@Composable
-private fun insightCardFill(): Color =
-    if (L.dayCardFill.alpha == 0f) L.bg else L.dayCardFill
-
-@Composable
-private fun insightDivider(): Color =
-    if (L.dayCardBorder.alpha > 0f) L.dayCardBorder.copy(alpha = 0.09f)
-    else L.border.copy(alpha = 0.7f)
-
-/**
- * Draws only the outer silhouette of a segmented card: top corners on the first segment,
- * side rails on the middle, bottom corners on the last. The straight part of the rounded
- * rectangle is pushed outside the row and clipped, which turns one stroke into a clean
- * single outer edge without doubling at the joins.
- */
-private fun Modifier.insightCardOutline(slot: RowSlot, color: Color, radius: Dp): Modifier =
-    if (color.alpha == 0f) this else drawWithContent {
-        drawContent()
-        val r = radius.toPx()
-        val stroke = 1.dp.toPx()
-        val half = stroke / 2f
-        val top = when (slot) {
-            RowSlot.SINGLE, RowSlot.FIRST -> half
-            RowSlot.MIDDLE, RowSlot.LAST -> -r
-        }
-        val bottom = when (slot) {
-            RowSlot.SINGLE, RowSlot.LAST -> size.height - half
-            RowSlot.FIRST, RowSlot.MIDDLE -> size.height + r
-        }
-        clipRect(0f, 0f, size.width, size.height) {
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(half, top),
-                size = Size(size.width - stroke, bottom - top),
-                cornerRadius = CornerRadius(r, r),
-                style = Stroke(stroke)
-            )
-        }
-    }
-
-@Composable
-internal fun DayCardHeader(date: Long, net: Double, paren: Boolean) {
-    val shape = insightShape(RowSlot.FIRST)
-    Column(
-        Modifier.fillMaxWidth().clip(shape).background(insightCardFill())
-            .insightCardOutline(RowSlot.FIRST, L.dayCardBorder, INSIGHT_CARD_RADIUS)
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                dayHeading(date), color = L.text, fontSize = 12.sp,
-                fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp,
-                modifier = Modifier.weight(1f), maxLines = 1
-            )
-            NetPill(net, paren)
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(insightDivider()))
-    }
-}
-
-/** A quiet "Net ₹X" pill: colour says the sign, position says it belongs to the day. */
-@Composable
-private fun NetPill(net: Double, paren: Boolean) {
-    val tone = netTone(net)
-    val fg = when (tone) {
-        NetTone.POSITIVE -> L.green
-        NetTone.NEGATIVE -> L.red
-        NetTone.ZERO -> L.muted
-    }
-    val bg = when (tone) {
-        NetTone.POSITIVE -> L.green.copy(alpha = 0.12f)
-        NetTone.NEGATIVE -> L.red.copy(alpha = 0.12f)
-        NetTone.ZERO -> L.border.copy(alpha = 0.35f)
-    }
-    Row(
-        Modifier.clip(CircleShape).background(bg).padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("Net", color = L.muted, fontSize = 11.sp, maxLines = 1, softWrap = false)
-        Spacer(Modifier.width(6.dp))
-        Text(
-            fmtMoney(net, paren), color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-            maxLines = 1, softWrap = false, style = TextStyle(fontFeatureSettings = "tnum")
-        )
-    }
-}
-
-/**
- * Swipe toward the start to reveal one full-height action panel. Releasing past the
- * threshold runs exactly the same hide/unhide path the old trailing eye used.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SwipeHideBox(
-    hidden: Boolean, shape: Shape,
-    onHide: () -> Unit, onUnhide: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    val state = rememberSwipeToDismissBoxState(
-        confirmValueChange = {
-            it == SwipeToDismissBoxValue.Settled || it == SwipeToDismissBoxValue.EndToStart
-        }
-    )
-    val haptics = LocalHapticFeedback.current
-    val hapticsOn = LocalHaptics.current
-    var crossed by remember { mutableStateOf(false) }
-    LaunchedEffect(state) {
-        snapshotFlow { hideThresholdCrossed(state.progress) }.collect { over ->
-            if (over && !crossed && hapticsOn) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
-            crossed = over
-        }
-    }
-    LaunchedEffect(state.currentValue) {
-        if (state.currentValue == SwipeToDismissBoxValue.EndToStart) {
-            if (hidden) onUnhide() else onHide()
-            state.reset()
-        }
-    }
-    Box(Modifier.fillMaxWidth().clip(shape)) {
-        SwipeToDismissBox(
-            state = state,
-            enableDismissFromStartToEnd = false,
-            enableDismissFromEndToStart = true,
-            backgroundContent = {
-                Box(Modifier.fillMaxSize().background(L.raised)) {
-                    Box(
-                        Modifier.fillMaxHeight().width(72.dp).align(Alignment.CenterEnd),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                            contentDescription = swipeActionLabel(hidden),
-                            tint = L.muted, modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            },
-            modifier = Modifier.semantics {
-                customActions = listOf(
-                    CustomAccessibilityAction(swipeActionLabel(hidden)) {
-                        if (hidden) onUnhide() else onHide()
-                        true
-                    }
-                )
-            }
-        ) { content() }
-    }
-}
-
-@Composable
-internal fun InsightDayRow(
-    t: Txn, names: Map<Long, String>, people: Map<Long, String>, slot: RowSlot,
-    hidden: Boolean = false, onOpen: () -> Unit, onHide: (() -> Unit)? = null, onUnhide: () -> Unit = {}
-) {
-    val shape = insightShape(slot)
-    val row = @Composable {
-        Column(
-            Modifier.fillMaxWidth().clip(shape).background(insightCardFill())
-                .insightCardOutline(slot, L.dayCardBorder, INSIGHT_CARD_RADIUS)
-        ) {
-            PeriodLine(t, names, people, grouped = true, onOpen = onOpen)
-            if (slot != RowSlot.LAST) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(insightDivider()))
-            }
-        }
-    }
-    // Insights rows swipe to hide from analytics; Budget reuses the card without that gesture.
-    if (onHide == null) row() else SwipeHideBox(hidden, shape, onHide, onUnhide) { row() }
-}
-
-@Composable
-private fun InsightFlatRow(
-    t: Txn, names: Map<Long, String>, people: Map<Long, String>,
-    divider: Boolean, onOpen: () -> Unit, onHide: () -> Unit
-) {
-    SwipeHideBox(false, RectangleShape, onHide, {}) {
-        Column(Modifier.fillMaxWidth().background(L.bg)) {
-            PeriodLine(t, names, people, grouped = false, onOpen = onOpen)
-            if (divider) Hairline()
-        }
-    }
 }
 
 @Composable

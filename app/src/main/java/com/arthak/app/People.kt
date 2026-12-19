@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -181,6 +182,11 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
     val groupDebts by vm.groupDebts.collectAsState()
     val tripDebts by vm.tripDebts.collectAsState()
     val hide by vm.prefs.hideBalances.collectAsState()
+    val parens by vm.prefs.parenNegatives.collectAsState()
+    val trips by vm.trips.collectAsState()
+    val peopleNames = remember(people) { people.associate { it.id to it.name } }
+    val names = remember(allAccs) { allAccs.associate { it.id to it.name } }
+    val tripNames = remember(trips) { trips.associate { it.id to it.name } }
     var openId by rememberSaveable { mutableLongStateOf(0L) }
     var adding by remember { mutableStateOf(false) }
     var editingPerson by remember { mutableStateOf(false) }
@@ -351,43 +357,38 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 4.dp)
                 )
             }
-            else item(key = "histlist") {
-                Panel(Modifier.padding(horizontal = 16.dp)) {
-                    visible.forEachIndexed { i, t ->
-                        val title = when (t.type) {
-                            "PERSON_OUT" -> "Lent"
-                            "PERSON_IN" -> "Received"
-                            "PERSON_ADJ" -> "Borrowed"
-                            else -> t.note.ifBlank { t.merchant }.ifBlank { t.category }
+            else {
+                val groups = visible.groupBy { it.date }.entries.sortedByDescending { it.key }
+                groups.forEachIndexed { dayIndex, (date, list) ->
+                    item(key = "ph-$date") {
+                        Box(Modifier.padding(horizontal = 20.dp)) {
+                            DayCardHeader(date, dayNet(list), parens, masked = hide)
                         }
-                        val sp = if (t.personId == 0L && t.type == "EXPENSE") parseSplit(t.items) else null
-                        val share = if (sp?.oneRow == true) sp.shares[person.id] ?: 0.0 else t.owed
-                        val sub = dayLabel(t.date) + when {
-                            t.type == "EXPENSE" && sp?.oneRow == true && sp.noteOnly -> " · note only (${inr(t.amount)}) · no dues"
-                            t.type == "EXPENSE" && sp?.oneRow == true -> " · bill ${inr(t.amount)} · share ${inr(share)}"
-                            t.type == "EXPENSE" && splitGroupId(t.items) != 0L -> " · share ${inr(t.amount)}"
-                            t.type == "EXPENSE" && t.owed >= t.amount - 0.005 && t.owed > 0 -> " · you covered ${inr(t.amount)}"
-                            t.type == "EXPENSE" && t.owed > 0 -> " · bill ${inr(t.amount)} split"
-                            t.type == "EXPENSE" -> " · note only (${inr(t.amount)})"
-                            t.type == "INCOME" -> " · income received · no dues"
-                            t.note.isNotBlank() -> " · ${t.note}"
-                            else -> ""
-                        }
-                        Row(Modifier.fillMaxWidth().padding(18.dp, 12.dp)
-                            .clickable(onClick = { if (!t.type.startsWith("PERSON")) vm.edit(t) }),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (t.type == "EXPENSE") HeadTile(t.category, 40.dp) else HeadTile("People", 40.dp, stored = "person")
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(title, color = L.text, fontSize = 15.sp, maxLines = 1)
-                                Text(sub, color = L.muted, fontSize = 12.sp, maxLines = 2)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            if (share != 0.0) Num(m((if (share > 0) "+" else "−") + inr(share)), size = 15.sp, color = if (share > 0) L.green else L.red)
-                            else Num("—", size = 15.sp, color = L.muted)
-                        }
-                        if (i < visible.lastIndex) Hairline(Modifier.padding(start = 72.dp))
                     }
+                    itemsIndexed(list, key = { _, t -> "pt-$date-${t.id}" }) { i, t ->
+                        val share = personShareFor(t, person.id)
+                        val amount = when {
+                            share == 0.0 -> "—"
+                            hide -> "••••"
+                            share > 0.0 -> "+" + inr(share)
+                            else -> fmtMoney(share, parens)
+                        }
+                        val tone = when {
+                            share > 0.0 -> L.green
+                            share < 0.0 -> L.red
+                            else -> L.muted
+                        }
+                        Box(Modifier.padding(horizontal = 20.dp)) {
+                            TxnCardItem(
+                                t, names, peopleNames, dayRowSlot(i, list.size),
+                                tripNames = tripNames, personId = person.id,
+                                amountText = amount, amountColor = tone,
+                                maskAmounts = hide,
+                                onClick = if (!t.type.startsWith("PERSON")) ({ vm.edit(t) }) else null
+                            )
+                        }
+                    }
+                    if (dayIndex != groups.lastIndex) item(key = "phgap-$date") { Spacer(Modifier.height(12.dp)) }
                 }
             }
             if (abs(b) < 0.005) item {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -357,6 +358,9 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     val txns by vm.txns.collectAsState()
     val hide by vm.prefs.hideBalances.collectAsState()
     val parens by vm.prefs.parenNegatives.collectAsState()
+    val peopleNames by vm.peopleNames.collectAsState()
+    val trips by vm.trips.collectAsState()
+    val tripNames = remember(trips) { trips.associate { it.id to it.name } }
     val oldAdjustments by vm.oldAdjustmentIds.collectAsState()
     val order by vm.prefs.accountOrder.collectAsState()
     val bills by vm.cardBills.collectAsState()
@@ -401,7 +405,7 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     val net = accs.sumOf { bal[it.id] ?: 0.0 }
     val cashBank = total("BANK") + total("CASH")
     val owed = total("CARD").let { if (it < 0) -it else 0.0 }
-    val names = remember(shown) { shown.associate { it.id to it.name } }
+    val names = remember(allAccs) { allAccs.associate { it.id to it.name } }
     val cur = shown.firstOrNull { it.id == selectedId }
     val currentIndex = if (selectedId == 0L) shown.size else shown.indexOfFirst { it.id == selectedId }.let { if (it < 0) 0 else it }
 
@@ -558,31 +562,18 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
             val mine = txns.filter { it.accountId == cur.id || it.toAccountId == cur.id }.take(15)
             item(key = "rh") { Cap("Recent · ${cur.name}", Modifier.padding(24.dp, 20.dp, 24.dp, 6.dp), color = L.text) }
             if (mine.isEmpty()) item(key = "re") { Text("No activity yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 8.dp)) }
-            items(mine, key = { "a${cur.id}-${it.id}" }) { t ->
+            else itemsIndexed(mine, key = { _, t -> "a${cur.id}-${t.id}" }) { i, t ->
                 val d = delta(t, cur.id)
                 val canOpen = !t.type.startsWith("PERSON")
-                Column {
-                    Row(
-                        Modifier.fillMaxWidth().padding(24.dp, 11.dp)
-                            .then(if (canOpen) Modifier.clickable { vm.edit(t) } else Modifier),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (t.type == "TRANSFER") HeadTile("Transfer", 38.dp, stored = "swap") else HeadTile(t.category, 38.dp)
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(if (t.type == "TRANSFER") "Transfer" else t.note.ifBlank { t.merchant }.ifBlank { t.category }, color = L.text, fontSize = 15.sp, maxLines = 1)
-                            Text(
-                                dayHeading(t.date) + if (t.type == "TRANSFER") " · ${names[t.accountId] ?: "?"} → ${t.toAccountId?.let { names[it] } ?: "?"}" else " · ${t.category}",
-                                color = L.muted, fontSize = 12.sp, maxLines = 1
-                            )
-                        }
-                        Num((if (d >= 0) "+" else "−") + inr(d), size = 15.sp, color = if (d >= 0) L.green else L.text)
-                        if (canOpen) {
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Icons.Rounded.ChevronRight, "Open transaction", tint = L.muted, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    Hairline(Modifier.padding(start = 76.dp))
+                Column(Modifier.padding(horizontal = 20.dp)) {
+                    TxnCardItem(
+                        t = t, names = names, people = peopleNames, slot = RowSlot.SINGLE,
+                        tripNames = tripNames, includeDate = true, includeAccount = false,
+                        amountText = (if (d >= 0) "+" else "−") + inr(d),
+                        amountColor = if (d >= 0) L.green else L.text,
+                        onClick = if (canOpen) ({ vm.edit(t) }) else null
+                    )
+                    if (i != mine.lastIndex) Spacer(Modifier.height(8.dp))
                 }
             }
         }

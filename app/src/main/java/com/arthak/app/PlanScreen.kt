@@ -249,6 +249,7 @@ private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
             periodLabel = BudgetCopy.THIS_MONTH,
             txns = monthTxns,
             names = names, people = peopleNames,
+            tripNames = tripNames,
             paren = paren,
             note = when {
                 isEverythingElse -> BudgetCopy.EVERYTHING_ELSE_THIS_MONTH
@@ -928,6 +929,7 @@ private fun SafeHeadChoiceRow(row: DayHeadRow, onToggle: () -> Unit) {
 fun HeadTransactionsSheet(
     head: String, periodLabel: String, txns: List<Txn>,
     names: Map<Long, String>, people: Map<Long, String>,
+    tripNames: Map<Long, String> = emptyMap(),
     note: String?, onOpen: (Txn) -> Unit, onEditCap: () -> Unit, onDismiss: () -> Unit,
     paren: Boolean = false
 ) {
@@ -1011,9 +1013,9 @@ fun HeadTransactionsSheet(
                     }
                     itemsIndexed(list, key = { _, t -> "bt-${t.id}" }) { i, t ->
                         Box(Modifier.padding(horizontal = 20.dp)) {
-                            InsightDayRow(
-                                t, names, people, dayRowSlot(i, list.size),
-                                onOpen = { onOpen(t) }, onHide = null
+                            TxnCardItem(
+                                t, names, people, dayRowSlot(i, list.size), tripNames = tripNames,
+                                onClick = { onOpen(t) }
                             )
                         }
                     }

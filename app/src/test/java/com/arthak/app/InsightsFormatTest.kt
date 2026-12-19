@@ -78,19 +78,31 @@ class InsightsFormatTest {
         assertEquals("All time", periodName(0L, ms(now.plusDays(1)), now, zone))
     }
 
-    // ---- row subtitle ----
+    // ---- shared card format ----
 
-    private fun row(grouped: Boolean, category: String = "Food") =
-        rowSubtitleText(
-            dateMs = ms(LocalDate.of(2026, 12, 13)),
-            type = "EXPENSE",
-            category = category,
-            accountName = "HDFC",
-            excludeFromBudget = false,
-            grouped = grouped,
-            now = LocalDate.of(2026, 12, 16),
-            zone = zone
-        )
+    private val names = mapOf(1L to "HDFC", 2L to "SBI")
+    private val people = mapOf(7L to "Rohan")
+    private val fixedNow = LocalDate.of(2026, 12, 16)
+
+    private fun row(
+        grouped: Boolean,
+        category: String = "Food",
+        accountId: Long = 1L,
+        note: String = "Lunch",
+        merchant: String = "",
+        excludeFromBudget: Boolean = false
+    ) = txnCardSubtitle(
+        t = Txn(
+            id = 1, type = "EXPENSE", amount = 100.0, note = note, merchant = merchant,
+            date = ms(LocalDate.of(2026, 12, 13)), category = category, accountId = accountId,
+            excludeFromBudget = excludeFromBudget
+        ),
+        names = names,
+        people = people,
+        includeDate = !grouped,
+        now = fixedNow,
+        zone = zone
+    )
 
     @Test
     fun groupedRowsDropTheDateBecauseTheDayCardCarriesIt() {
@@ -98,28 +110,84 @@ class InsightsFormatTest {
     }
 
     @Test
-    fun ungroupedRowsKeepTheDate() {
-        assertEquals("13 Dec · Sun · Food · HDFC", row(grouped = false))
+    fun ungroupedRowsPutTheDateLast() {
+        assertEquals("Food · HDFC · 13 Dec · Sun", row(grouped = false))
     }
 
     @Test
-    fun untitledRowsStillShowHeadThenAccount() {
-        assertEquals("Food · HDFC", row(grouped = true, category = "Food"))
+    fun titlePriorityIsNoteThenMerchantThenHead() {
+        val base = Txn(id = 1, type = "EXPENSE", amount = 10.0, date = ms(fixedNow), category = "Food", accountId = 1)
+        assertEquals("Tea", txnTitle(base.copy(note = "Tea", merchant = "Cafe"), names, people))
+        assertEquals("Cafe", txnTitle(base.copy(merchant = "Cafe"), names, people))
+        assertEquals("Food", txnTitle(base, names, people))
     }
 
     @Test
-    fun adjustmentNoteIsKept() {
-        val text = rowSubtitleText(
-            dateMs = ms(LocalDate.of(2026, 12, 13)),
-            type = "EXPENSE",
-            category = "Adjustment",
-            accountName = "HDFC",
-            excludeFromBudget = true,
-            grouped = true,
-            now = LocalDate.of(2026, 12, 16),
-            zone = zone
+    fun subtitleDropsSegmentsAlreadyInTheTitleAndKeepsOrder() {
+        val t = Txn(
+            id = 1, type = "EXPENSE", amount = 250.0, note = "Cafe", merchant = "Cafe",
+            date = ms(LocalDate.of(2026, 12, 13)), category = "Food", accountId = 1,
+            routeFrom = "Home", routeTo = "Office", tripId = 3,
+            items = """{"i":[["Tea",100.0],["Cake",150.0]],"a":[]}""",
+            tag = "work", isRefund = true, excludeFromBudget = true
         )
-        assertEquals("HDFC · Adjustment", text)
+        assertEquals(
+            "Food · HDFC · Home → Office · event: Goa · 2 items · #work · Refund · excluded",
+            txnCardSubtitle(t, names, people, tripNames = mapOf(3L to "Goa"), now = fixedNow, zone = zone)
+        )
+    }
+
+    @Test
+    fun transferAndPeopleKeepTheirSpecialTitles() {
+        val transfer = Txn(
+            id = 1, type = "TRANSFER", amount = 500.0, note = "Monthly move",
+            date = ms(LocalDate.of(2026, 12, 13)), accountId = 1, toAccountId = 2
+        )
+        assertEquals("HDFC → SBI", txnTitle(transfer, names, people))
+        assertEquals("Monthly move", txnCardSubtitle(transfer, names, people, now = fixedNow, zone = zone))
+
+        val lent = Txn(
+            id = 2, type = "PERSON_OUT", amount = 250.0, note = "Movie tickets",
+            date = ms(LocalDate.of(2026, 12, 13)), category = "People", accountId = 1, personId = 7, owed = 250.0
+        )
+        assertEquals("Lent to Rohan", txnTitle(lent, names, people))
+        assertEquals("HDFC · Movie tickets", txnCardSubtitle(lent, names, people, now = fixedNow, zone = zone))
+    }
+
+    @Test
+    fun personHistoryKeepsShareAndNotes() {
+        val split = attachSplit("", SplitInfo(groupId = 5, shares = mapOf(7L to 200.0), oneRow = true))
+        val t = Txn(
+            id = 1, type = "EXPENSE", amount = 600.0, note = "Dinner", date = ms(LocalDate.of(2026, 12, 13)),
+            category = "Food", accountId = 1, items = split
+        )
+        assertEquals(200.0, personShareFor(t, 7L), 0.001)
+        assertEquals(
+            "Food · HDFC · bill ${inr(600.0)} · share ${inr(200.0)}",
+            txnCardSubtitle(t, names, people, personId = 7L, now = fixedNow, zone = zone)
+        )
+    }
+
+    @Test
+    fun adjustmentIsNotRepeatedWhenItIsAlreadyTheTitle() {
+        val text = txnCardSubtitle(
+            t = Txn(
+                id = 1, type = "EXPENSE", amount = 10.0, date = ms(LocalDate.of(2026, 12, 13)),
+                category = "Adjustment", accountId = 1, excludeFromBudget = true
+            ),
+            names = names, people = people, now = fixedNow, zone = zone
+        )
+        assertEquals("HDFC", text)
+    }
+
+    @Test
+    fun dayLabelsShareOneDateFormatAcrossTheApp() {
+        val now = LocalDate.of(2026, 12, 18)
+        assertEquals("18 Dec · Fri · Today", shortDayWithWeekday(ms(now), now, zone))
+        assertEquals("17 Dec · Thu · Yesterday", shortDayWithWeekday(ms(now.minusDays(1)), now, zone))
+        assertEquals("16 Dec · Wed", shortDayWithWeekday(ms(now.minusDays(2)), now, zone))
+        val today = LocalDate.now()
+        assertEquals(shortDayWithWeekday(ms(today), today, zone), dayHeading(ms(today)))
     }
 
     // ---- net pill ----

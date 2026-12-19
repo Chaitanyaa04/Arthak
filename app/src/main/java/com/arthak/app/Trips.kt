@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +45,10 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
     val membersByTrip = remember(members) { members.groupBy { it.tripId } }
     val txnsByTrip = remember(txns) { txns.groupBy { it.tripId } }
     val hide by vm.prefs.hideBalances.collectAsState()
+    val parens by vm.prefs.parenNegatives.collectAsState()
+    val names = remember(allAccs) { allAccs.associate { it.id to it.name } }
+    val peopleNames = remember(people) { people.associate { it.id to it.name } }
+    val tripNames = remember(trips) { trips.associate { it.id to it.name } }
 
     var openId by rememberSaveable { mutableLongStateOf(0L) }
     var showArchived by remember { mutableStateOf(false) }
@@ -225,18 +230,27 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
             item { Cap("Expenses on this event", Modifier.padding(24.dp, 12.dp, 24.dp, 4.dp), color = L.text) }
             if (txnsHere.isEmpty()) item {
                 Text("Nothing linked yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 4.dp))
-            } else items(txnsHere, key = { it.id }) { x ->
-                Row(Modifier.fillMaxWidth().padding(24.dp, 8.dp)
-                    .clickable(onClick = { if (!x.type.startsWith("PERSON")) vm.edit(x) }),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    HeadTile(x.category, 38.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(x.note.ifBlank { x.merchant }.ifBlank { x.category }, color = L.text, fontSize = 15.sp, maxLines = 1)
-                        val sub = listOfNotNull(dayLabel(x.date), x.personId.takeIf { it != 0L }?.let { tripWho(people, it) }).joinToString(" · ")
-                        Text(sub, color = L.muted, fontSize = 12.sp, maxLines = 1)
+            } else {
+                val days = txnsHere.groupBy { it.date }.entries.sortedByDescending { it.key }
+                days.forEachIndexed { dayIndex, (date, list) ->
+                    item(key = "th-$date") {
+                        Box(Modifier.padding(horizontal = 4.dp)) {
+                            DayCardHeader(date, dayNet(list), parens, masked = hide)
+                        }
                     }
-                    Num(m(inr(x.amount)), size = 14.sp, color = L.text)
+                    itemsIndexed(list, key = { _, x -> "te-${x.id}" }) { i, x ->
+                        Box(Modifier.padding(horizontal = 4.dp)) {
+                            TxnCardItem(
+                                x, names, peopleNames, dayRowSlot(i, list.size),
+                                tripNames = tripNames,
+                                amountText = if (hide) "••••" else null,
+                                amountColor = if (hide) L.text else null,
+                                maskAmounts = hide,
+                                onClick = if (!x.type.startsWith("PERSON")) ({ vm.edit(x) }) else null
+                            )
+                        }
+                    }
+                    if (dayIndex != days.lastIndex) item(key = "tg-$date") { Spacer(Modifier.height(12.dp)) }
                 }
             }
             item {

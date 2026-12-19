@@ -19,7 +19,6 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,8 +58,8 @@ fun dayLabel(ms: Long): String {
     }
 }
 
-/** Date first, then the weekday after a middle dot: "20 Nov · Mon" / "Today · Mon". */
-fun dayHeading(ms: Long): String = "${dayLabel(ms)} · ${weekdayShort(ms)}"
+/** Shared day-header format: "18 Dec · Fri · Today" / "16 Dec · Wed". */
+fun dayHeading(ms: Long): String = shortDayWithWeekday(ms)
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -144,7 +143,7 @@ fun LedgerScreen(
                     if (period == "MONTH") Row(verticalAlignment = Alignment.CenterVertically) {
                         Cap("‹", Modifier.clickable { if (selectedDay != 0L) selectedDay = 0L else offset-- }
                             .padding(end = 10.dp, top = 8.dp, bottom = 8.dp), color = L.text)
-                        if (selectedDay != 0L) Cap("${shortDate(selectedDay)} · ${weekdayShort(selectedDay)}", color = L.text) else {
+                        if (selectedDay != 0L) Cap(dayHeading(selectedDay), color = L.text) else {
                             Cap(monthName, color = L.muted)
                             if (offset < 0) Cap("›", Modifier.clickable { offset++ }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp), color = L.text)
                         }
@@ -224,9 +223,14 @@ fun LedgerScreen(
                     }
                 }
                 if (selectedDay == date) item(key = "g$date") {
-                    Box(Modifier.animateItemPlacement()) {
-                        DayEntriesPanel(list, names, people, tripNames,
-                            onOpen = { vm.edit(it) }, onDelete = onDelete, compact = true)
+                    Box(Modifier.animateItemPlacement().padding(top = 2.dp, bottom = 6.dp)) {
+                        LedgerTxnCards(
+                            list, names, people, tripNames,
+                            onOpen = { vm.edit(it) }, onDelete = onDelete,
+                            slotOf = ::rowSlot,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                                .heightIn(max = 352.dp).verticalScroll(rememberScrollState())
+                        )
                     }
                 }
             }
@@ -234,25 +238,43 @@ fun LedgerScreen(
                 Text("Tap a day for its entries.", color = L.muted, fontSize = 13.sp,
                     modifier = Modifier.padding(24.dp, 8.dp))
             }
-        } else {
-            if (shown.isEmpty()) item {
-                Text(
-                    if (isSearch) "No matches for “$q”." else if (period == "TODAY") "Nothing logged today." else "Nothing logged that day.",
-                    color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 8.dp)
+        } else if (period == "TODAY" && !isSearch) {
+            // The top header already carries today's date, so today's rows are one standalone card.
+            if (shown.isEmpty()) item(key = "empty") {
+                Text("Nothing logged today.", color = L.muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(24.dp, 8.dp))
+            } else item(key = "today") {
+                LedgerTxnCards(
+                    shown, names, people, tripNames,
+                    onOpen = { vm.edit(it) }, onDelete = onDelete,
+                    slotOf = ::rowSlot,
+                    modifier = Modifier.padding(horizontal = 20.dp)
                 )
             }
-            groups.forEach { (date, list) ->
-                // The date and balance already sit in the header for a single day; only repeat
-                // the band when a search spans several days.
-                if (isSearch || groups.size > 1) {
-                    item(key = "h$date") { DayHeaderRow(date, netByDate[date] ?: 0.0, paren) }
-                } else {
-                    // Keep the grouped card clear of the section divider so rows never look glued to it.
-                    item(key = "sp$date") { Spacer(Modifier.height(12.dp)) }
-                }
-                item(key = "g$date") {
-                    DayEntriesPanel(list, names, people, tripNames,
-                        onOpen = { vm.edit(it) }, onDelete = onDelete)
+        } else {
+            // Search: one day card per date. A single-day result that is today would only repeat
+            // the top header, so it starts directly with its rounded rows.
+            if (shown.isEmpty()) item(key = "empty") {
+                Text("No matches for “$q”.", color = L.muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(24.dp, 8.dp))
+            } else {
+                val skipTodayHeader = period == "TODAY" && groups.size == 1 && groups.first().key == todayStart
+                groups.forEachIndexed { gi, (date, list) ->
+                    val hasHeader = !skipTodayHeader
+                    if (hasHeader) item(key = "h$date") {
+                        Box(Modifier.padding(horizontal = 20.dp)) {
+                            DayCardHeader(date, netByDate[date] ?: 0.0, paren)
+                        }
+                    }
+                    item(key = "g$date") {
+                        LedgerTxnCards(
+                            list, names, people, tripNames,
+                            onOpen = { vm.edit(it) }, onDelete = onDelete,
+                            slotOf = if (hasHeader) ::dayRowSlot else ::rowSlot,
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
+                    if (gi != groups.lastIndex) item(key = "gap$date") { Spacer(Modifier.height(12.dp)) }
                 }
             }
         }
@@ -301,92 +323,73 @@ fun StatusPill(s: DetectStatus, onClick: (() -> Unit)? = null) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Shared rounded-card list for every ledger view: person rows stay read-only, others open and swipe to delete. */
 @Composable
-fun TxnRow(
-    t: Txn, names: Map<Long, String>, people: Map<Long, String>, tripNames: Map<Long, String>, onClick: () -> Unit, onDelete: () -> Unit,
-    modifier: Modifier = Modifier, divider: Boolean = true, canDelete: Boolean = true
+private fun LedgerTxnCards(
+    list: List<Txn>, names: Map<Long, String>, people: Map<Long, String>, tripNames: Map<Long, String>,
+    onOpen: (Txn) -> Unit, onDelete: (Txn) -> Unit,
+    slotOf: (Int, Int) -> RowSlot, modifier: Modifier = Modifier
 ) {
-    // confirmValueChange must stay side-effect free. Deleting from inside it can remove this row
-    // mid-gesture and crash the app; run the delete only after the swipe has been confirmed.
-    val state = rememberSwipeToDismissBoxState(confirmValueChange = {
-        // Accept Settled too, so reset() can return a failed delete to its original place.
-        it == SwipeToDismissBoxValue.Settled ||
-            (canDelete && it == SwipeToDismissBoxValue.EndToStart)
-    })
-    LaunchedEffect(state.currentValue) {
-        if (state.currentValue == SwipeToDismissBoxValue.EndToStart) {
-            onDelete()
-            state.reset()
+    Column(modifier) {
+        list.forEachIndexed { i, t ->
+            // Key by id so a held swipe state can never follow a different row after a save.
+            key(t.id) {
+                val isPerson = t.type.startsWith("PERSON")
+                val deleteBackground: (@Composable () -> Unit)? =
+                    if (!isPerson) { { DeleteSwipeBackground() } } else null
+                TxnCardItem(
+                    t, names, people, slotOf(i, list.size), tripNames = tripNames,
+                    onClick = if (isPerson) null else ({ onOpen(t) }),
+                    swipeEnabled = !isPerson,
+                    swipeLabel = "Delete",
+                    onSwipe = { onDelete(t) },
+                    swipeBackground = deleteBackground
+                )
+            }
         }
     }
-    SwipeToDismissBox(
-        state = state, modifier = modifier, enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = canDelete,
-        backgroundContent = {
-            Box(Modifier.fillMaxSize().background(L.red.copy(alpha = 0.15f)).padding(end = 24.dp), contentAlignment = Alignment.CenterEnd) {
-                Cap("Delete", color = L.red)
-            }
-        }
+}
+
+@Composable
+fun DaySummaryRow(
+    date: Long, net: Double, count: Int, expanded: Boolean, parens: Boolean,
+    modifier: Modifier = Modifier, onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(TXN_CARD_RADIUS)
+    val fill = if (expanded) lerp(txnCardFill(), L.accent, 0.09f) else txnCardFill()
+    val borderColor = when {
+        expanded -> L.accent.copy(alpha = 0.42f)
+        else -> L.dayCardBorder
+    }
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).clip(shape)
+            .background(fill)
+            .then(if (borderColor.alpha > 0f) Modifier.border(1.dp, borderColor, shape) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.fillMaxWidth().background(L.surface).clickable(onClick = onClick)) {
-            val who = people[t.personId]
-            val isPerson = t.type.startsWith("PERSON")
-            val title = when (t.type) {
-                "TRANSFER" -> "Transfer"
-                "PERSON_OUT" -> "Lent to ${who ?: "someone"}"
-                "PERSON_IN" -> "Received from ${who ?: "someone"}"
-                "PERSON_ADJ" -> "${who ?: "Someone"} paid for you"
-                else -> t.note.ifBlank { t.merchant }.ifBlank { t.category }
-            }
-            val n = itemCount(t.items)
-            val oneRowSplit = if (t.type == "EXPENSE" && t.personId == 0L) parseSplit(t.items) else null
-            val splitWith = oneRowSplit?.shares?.keys?.mapNotNull { people[it] }?.joinToString(", ") ?: ""
-            val sub = when {
-                t.type == "TRANSFER" -> "${names[t.accountId] ?: "?"} → ${t.toAccountId?.let { names[it] } ?: "?"}"
-                isPerson -> listOfNotNull(names[t.accountId], t.note.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "People" }
-                else -> listOfNotNull(
-                    t.merchant.takeIf { it.isNotBlank() && it != title }, t.category, names[t.accountId],
-                    if (t.routeFrom.isNotBlank()) "${t.routeFrom} → ${t.routeTo}" else null,
-                    tripNames[t.tripId]?.let { "event: $it" },
-                    if (n > 0) "$n items" else null,
-                    if (splitWith.isNotBlank()) {
-                        if (oneRowSplit?.noteOnly == true) "note only with $splitWith · no dues"
-                        else "split with $splitWith · you pay ${inr(t.myAmount)}"
-                    } else null,
-                    who?.let { w ->
-                        when {
-                            splitGroupId(t.items) != 0L -> "split with $w · ${inr(t.owed)}"
-                            t.owed >= t.amount - 0.005 && t.owed > 0 -> "$w owes all"
-                            t.owed > 0 -> "split with $w"
-                            else -> "with $w"
-                        }
-                    },
-                    t.tag.takeIf { it.isNotBlank() }?.let { "#$it" },
-                    if (t.isRefund) "Refund" else null,
-                    if (t.excludeFromBudget) "excluded" else null
-                ).joinToString(" · ")
-            }
-            Row(Modifier.fillMaxWidth().padding(18.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                when {
-                    t.type == "TRANSFER" -> HeadTile("Transfer", 42.dp, stored = "swap")
-                    isPerson -> HeadTile(who ?: "People", 42.dp, stored = "person")
-                    else -> HeadTile(t.category, 42.dp)
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title, color = L.text, fontSize = 15.sp, maxLines = 1)
-                    Spacer(Modifier.height(2.dp))
-                    Text(sub, color = L.muted, fontSize = 12.sp, maxLines = 1)
-                }
-                Spacer(Modifier.width(12.dp))
-                when (t.type) {
-                    "INCOME", "PERSON_IN" -> Num("+" + inr(t.amount), color = L.green)
-                    "EXPENSE", "PERSON_OUT" -> Num("−" + inr(t.amount))
-                    else -> Num(inr(t.amount), color = L.muted)
-                }
-            }
-            if (divider) Hairline(Modifier.padding(start = 74.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                dayHeading(date), color = L.text, fontSize = 14.sp,
+                fontWeight = FontWeight.Medium, maxLines = 1
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                if (count == 1) "1 entry" else "$count entries",
+                color = L.muted, fontSize = 11.sp, maxLines = 1
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        NetPill(net, parens)
+        Spacer(Modifier.width(4.dp))
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Collapse day" else "Expand day",
+                tint = if (expanded) L.accent else L.muted.copy(alpha = 0.75f),
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -427,121 +430,6 @@ fun NetHero(label: String, net: Double, out: Double, inc: Double, parens: Boolea
                 Spacer(Modifier.width(4.dp))
                 Num("Money out ${inr(out)}", size = 12.sp, color = L.red)
             }
-        }
-    }
-}
-
-@Composable
-private fun DayEntriesPanel(
-    list: List<Txn>, names: Map<Long, String>, people: Map<Long, String>, tripNames: Map<Long, String>,
-    onOpen: (Txn) -> Unit, onDelete: (Txn) -> Unit, compact: Boolean = false, modifier: Modifier = Modifier
-) {
-    // Month view uses a fixed five-row-ish window; longer days scroll inside it, so the next date only moves once.
-    val bounded = modifier.padding(horizontal = 16.dp)
-        .let { if (compact) it.heightIn(max = 352.dp).verticalScroll(rememberScrollState()) else it }
-    Panel(bounded) {
-        list.forEachIndexed { i, t ->
-            // Key by id so a held swipe state can never follow a different row after a save.
-            key(t.id) {
-                TxnRow(
-                    t, names, people, tripNames,
-                    onClick = { if (!t.type.startsWith("PERSON")) onOpen(t) },
-                    onDelete = { onDelete(t) }, canDelete = !t.type.startsWith("PERSON"),
-                    divider = i < list.lastIndex
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun DaySummaryRow(
-    date: Long, net: Double, count: Int, expanded: Boolean, parens: Boolean,
-    modifier: Modifier = Modifier, onClick: () -> Unit
-) {
-    val label = dayLabel(date)
-    val isToday = label == "Today"
-    val weekday = weekdayShort(date)
-    val dayNumber = Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault()).toLocalDate().dayOfMonth.toString()
-    val shape = RoundedCornerShape(18.dp)
-    val tileShape = RoundedCornerShape(12.dp)
-    val stroke = when {
-        expanded -> L.accent.copy(alpha = 0.55f)
-        isToday -> L.accent.copy(alpha = 0.38f)
-        else -> L.border.copy(alpha = 0.8f)
-    }
-    Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(shape)
-            .background(
-                if (expanded) Brush.verticalGradient(listOf(L.accent.copy(alpha = 0.10f), L.surface))
-                else Brush.verticalGradient(listOf(L.surface, lerp(L.surface, L.bg, 0.42f)))
-            )
-            .border(1.dp, stroke, shape)
-            .clickable(onClick = onClick)
-            .padding(start = 12.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // A small tear-off calendar tile: weekday over the date, so the list scans vertically.
-        Column(
-            Modifier.width(38.dp).height(44.dp).clip(tileShape)
-                .background(if (isToday) L.accent.copy(alpha = 0.14f) else L.bg)
-                .border(1.dp, if (isToday) L.accent.copy(alpha = 0.32f) else L.border.copy(alpha = 0.8f), tileShape),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                weekday.uppercase(Locale.ROOT), color = if (isToday) L.accent else L.muted,
-                fontSize = 8.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.8.sp
-            )
-            Text(
-                dayNumber, color = if (isToday) L.accent else L.text,
-                fontSize = 15.sp, fontWeight = FontWeight.Medium
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    when (label) {
-                        "Today" -> "Today"
-                        "Yesterday" -> "Yesterday"
-                        else -> shortDate(date)
-                    },
-                    color = L.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1
-                )
-                if (isToday) {
-                    Box(
-                        Modifier.height(16.dp).clip(RoundedCornerShape(6.dp))
-                            .background(L.accent.copy(alpha = 0.14f)).padding(horizontal = 5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "TODAY", color = L.accent, fontSize = 8.sp,
-                            fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                buildString {
-                    if (label == "Today" || label == "Yesterday") { append(shortDate(date)); append(" · ") }
-                    append(weekday); append(" · ")
-                    append(if (count == 1) "1 entry" else "$count entries")
-                },
-                color = L.muted, fontSize = 10.5.sp, maxLines = 1
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        DayNetColumn(net, parens)
-        Spacer(Modifier.width(6.dp))
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            Icon(
-                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = if (expanded) "Collapse day" else "Expand day",
-                tint = if (expanded) L.accent else L.muted.copy(alpha = 0.75f),
-                modifier = Modifier.size(18.dp)
-            )
         }
     }
 }

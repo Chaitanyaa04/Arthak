@@ -137,28 +137,6 @@ internal fun shortDayWithWeekday(
     }
 }
 
-/**
- * Row subtitle. Grouped by day, the day card header already carries the date, so it is left
- * out; ungrouped lists keep it. The head is only repeated when it is not already the title.
- */
-internal fun rowSubtitleText(
-    dateMs: Long,
-    type: String,
-    category: String,
-    accountName: String?,
-    excludeFromBudget: Boolean,
-    grouped: Boolean,
-    now: LocalDate = LocalDate.now(),
-    zone: ZoneId = ZoneId.systemDefault()
-): String = buildList {
-    if (!grouped) add(shortDayWithWeekday(dateMs, now, zone))
-    // The adjustment tag below already names the head, so do not repeat it here.
-    val head = if (excludeFromBudget && category == "Adjustment") "" else category
-    if (type != "TRANSFER" && head.isNotBlank()) add(head)
-    accountName?.takeIf { it.isNotBlank() }?.let { add(it) }
-    if (excludeFromBudget) add("Adjustment")
-}.joinToString(" · ")
-
 internal enum class NetTone { POSITIVE, NEGATIVE, ZERO }
 
 internal fun netTone(net: Double): NetTone = when {
