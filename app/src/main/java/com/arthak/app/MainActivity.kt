@@ -16,11 +16,11 @@ import androidx.activity.viewModels
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -235,13 +237,18 @@ fun App(vm: MainViewModel, onAuth: () -> Unit, onConfirm: (String, () -> Unit) -
 
 @Composable
 private fun NavItem(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val tint by animateColorAsState(if (selected) L.text else L.muted, tween(180), label = "navTint")
+    val bg by animateColorAsState(
+        if (selected) L.accent.copy(alpha = 0.10f) else Color.Transparent, tween(180), label = "navBg"
+    )
     Column(
-        modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        modifier.clip(RoundedCornerShape(16.dp)).background(bg)
+            .tactile(pressedScale = 0.95f, onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, label, tint = if (selected) L.text else L.muted, modifier = Modifier.size(24.dp))
+        Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
         Spacer(Modifier.height(2.dp))
-        Cap(label, color = if (selected) L.text else L.muted)
+        Cap(label, color = tint)
     }
 }
 
@@ -258,7 +265,8 @@ private fun FloatingNav(tab: Int, showSettings: Boolean, onTab: (Int) -> Unit, o
             NavItem(TABS[1], TAB_ICONS[1], !showSettings && tab == 1, Modifier.weight(1f)) { onTab(1) }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Box(
-                    Modifier.size(54.dp).clip(RoundedCornerShape(19.dp)).background(L.accent).clickable(onClick = onAdd),
+                    Modifier.size(54.dp).clip(RoundedCornerShape(19.dp)).background(L.accent)
+                        .tactile(pressedScale = 0.93f, onClick = onAdd),
                     contentAlignment = Alignment.Center
                 ) { Icon(Icons.Rounded.Add, "Add transaction", tint = L.onAccent, modifier = Modifier.size(30.dp)) }
             }
@@ -396,14 +404,12 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                         Spacer(Modifier.width(10.dp))
                         Cap(if (showSettings) "Settings" else TABS[tab], color = L.text)
                     }
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape).tactile {
-                            if (showSettings) { showSettings = false; settingsStart = "home" } else showSettings = true
-                        },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(if (showSettings) Icons.Rounded.Close else Icons.Rounded.Tune, "Settings", tint = L.text, modifier = Modifier.size(24.dp))
-                    }
+                    IconAction(
+                        icon = if (showSettings) Icons.Rounded.Close else Icons.Rounded.Tune,
+                        contentDescription = if (showSettings) "Close settings" else "Settings",
+                        onClick = { if (showSettings) { showSettings = false; settingsStart = "home" } else showSettings = true },
+                        tint = L.text, iconSize = 24.dp
+                    )
                 }
             },
             bottomBar = { FloatingNav(tab, showSettings, { tab = it; showSettings = false; settingsStart = "home" }) { vm.newDraft() } }
@@ -411,15 +417,30 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
             Column(Modifier.padding(inner).fillMaxSize()) {
               if (!showSettings && latest.isNotBlank() && Updater.isNewer(latest, BuildConfig.VERSION_NAME)) {
                 Row(
-                    Modifier.fillMaxWidth().padding(16.dp, 0.dp, 16.dp, 8.dp).clip(RoundedCornerShape(16.dp)).background(L.accent)
-                        .clickable { settingsStart = "updates"; showSettings = true }.padding(16.dp, 12.dp),
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(16.dp)).background(L.surface)
+                        .border(1.dp, L.border, RoundedCornerShape(16.dp))
+                        .tactile(pressedScale = 0.995f) { settingsStart = "updates"; showSettings = true }
+                        .padding(16.dp, 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Update available", color = L.onAccent, fontSize = 15.sp)
-                        Text("$latest is ready to install", color = L.onAccent.copy(alpha = 0.7f), fontSize = 12.sp)
+                        Text(
+                            "Update available", color = L.text, fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "$latest is ready to install", color = L.muted, fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Cap("Update", color = L.onAccent)
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        Modifier.clip(RoundedCornerShape(10.dp)).background(L.accent).padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Cap("Update", color = L.onAccent)
+                    }
                 }
               }
               Box(Modifier.weight(1f).fillMaxWidth()) {

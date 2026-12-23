@@ -53,6 +53,10 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
         sessions.forEach { (pkg, s) -> if (s.lastPause <= s.start) s.lastPause = now; close(pkg, s) }
 
         val dao = AppDatabase.get(c).dao()
+        // Drop stale prompts before counting, so a summary never includes yesterday's noise.
+        val expired = dao.pendingBefore(now - PROMPT_TTL_MS).map { it.id }
+        expired.forEach { dao.deletePending(it) }
+        if (expired.isNotEmpty()) ReminderNotifier.cancelPromptNotices(c, expired)
         var added = 0
         for ((pkg, start, dur) in visits.sortedBy { it.second }) {
             if (dur < MIN_DWELL_MS) continue                                       // a glance, not a payment
@@ -62,6 +66,7 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
         }
         p.setLastScan(now)
         if (added > 0) ReminderNotifier.summary(c, dao.pendingCount())
+        else if (expired.isNotEmpty()) ReminderNotifier.syncPendingOverview(c, dao.pendingCount())
         return Result.success()
     }
 }

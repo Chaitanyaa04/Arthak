@@ -182,7 +182,7 @@ private fun SettingsConfirmDialog(confirm: SettingsConfirm, onDismiss: () -> Uni
 
 @Composable
 private fun NavRow(title: String, sub: String? = null, icon: ImageVector, last: Boolean, onClick: () -> Unit) {
-    Column(Modifier.clickable(onClick = onClick)) {
+    Column(Modifier.tactile(pressedScale = 0.995f, onClick = onClick)) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(L.text.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
                 Icon(icon, null, tint = L.text, modifier = Modifier.size(20.dp))
@@ -753,7 +753,7 @@ private fun CategoriesPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: (
                         contentAlignment = Alignment.Center
                     ) { Cap("≡", color = L.muted) }
                     Spacer(Modifier.width(6.dp))
-                    HeadTile(c.name, 38.dp, stored = c.icon.ifEmpty { null })
+                    HeadTile(c.name, 38.dp, stored = c.icon.ifEmpty { null }, kind = c.kind)
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.name, color = if (c.hidden) L.muted else L.text, fontSize = 15.sp, maxLines = 1)

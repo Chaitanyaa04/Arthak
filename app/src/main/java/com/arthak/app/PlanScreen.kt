@@ -606,7 +606,10 @@ private fun CommittedRow(row: HeadMonth, now: LocalDate, pad: Dp = 24.dp, onClic
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = pad, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HeadTile(row.head.name, 34.dp)
+            HeadTile(
+                row.head.name, 34.dp,
+                stored = row.head.icon.takeIf { it.isNotBlank() }, kind = "EXPENSE"
+            )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(row.head.name, color = L.text, fontSize = 15.sp, maxLines = 1)
@@ -648,7 +651,10 @@ private fun PlannedRow(
                 .padding(horizontal = pad, vertical = 12.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                HeadTile(row.head.name, 34.dp)
+                HeadTile(
+                    row.head.name, 34.dp,
+                    stored = row.head.icon.takeIf { it.isNotBlank() }, kind = "EXPENSE"
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(row.head.name, color = L.text, fontSize = 15.sp, maxLines = 1)
@@ -746,7 +752,7 @@ private fun SuggestedRow(name: String, lastMonth: Double, pad: Dp = 24.dp, onCli
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = pad, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HeadTile(name, 30.dp)
+            HeadTile(name, 30.dp, kind = "EXPENSE")
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(name, color = L.text, fontSize = 14.sp, maxLines = 1)
@@ -810,7 +816,10 @@ private fun HeadPickerSheet(
                         .padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    HeadTile(h.name, 30.dp)
+                    HeadTile(
+                        h.name, 30.dp,
+                        stored = h.icon.takeIf { it.isNotBlank() }, kind = "EXPENSE"
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(h.name, color = L.text, fontSize = 14.sp, maxLines = 1)
@@ -970,7 +979,7 @@ private fun SafeHeadChoiceRow(
                 .padding(horizontal = 24.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HeadTile(row.name, 34.dp)
+            HeadTile(row.name, 34.dp, kind = "EXPENSE")
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -1116,7 +1125,7 @@ fun HeadTransactionsSheet(
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    HeadTile(head, 42.dp)
+                    HeadTile(head, 42.dp, kind = "EXPENSE")
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(head, color = L.text, fontSize = 20.sp, fontWeight = FontWeight.Medium)

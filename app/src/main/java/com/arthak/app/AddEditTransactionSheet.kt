@@ -789,8 +789,9 @@ fun AddEditTransactionSheet(
 
     fun fill(t: Txn) {
         merchant = t.merchant; note = t.note; amount = fmtAmt(t.amount); category = t.category
-        accId = t.accountId; tag = t.tag; catTouched = true; accTouched = true
-        exclude = t.excludeFromBudget; isRefund = t.isRefund; commitmentOptOut = t.commitmentOptOut; tripId = t.tripId
+        // A prompt keeps the account it remembered; recent fills only move normal entries.
+        if (d.pendingId == 0L) { accId = t.accountId; accTouched = true }
+        tag = t.tag; catTouched = true; exclude = t.excludeFromBudget; isRefund = t.isRefund; commitmentOptOut = t.commitmentOptOut; tripId = t.tripId
         val sp = parseSplit(t.items)
         val bill = parseItems(t.items)
         items.clear(); items.addAll(bill.first.ifEmpty { listOf(LineItem(), LineItem()) })
@@ -951,7 +952,7 @@ fun AddEditTransactionSheet(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     HeadTile(category.ifBlank { "Other" }, 38.dp,
                         stored = if (category.isBlank()) "other" else null,
-                        emphasized = category.isNotBlank())
+                        emphasized = category.isNotBlank(), kind = kind)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         CapInfo("Head", "Each head has its own icon and colour. … opens every head.",
@@ -959,7 +960,8 @@ fun AddEditTransactionSheet(
                     }
                 }
                 HeadStrip(stripHeads, category,
-                    onPick = { category = it; catTouched = true }, onMore = { showHeads = true })
+                    onPick = { category = it; catTouched = true }, onMore = { showHeads = true },
+                    kind = kind)
             }
         }
     }

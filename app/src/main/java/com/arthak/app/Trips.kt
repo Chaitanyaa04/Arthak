@@ -121,7 +121,7 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(L.surface)
                         .border(1.dp, L.border, RoundedCornerShape(20.dp))
-                        .clickable { openId = t.id }.padding(16.dp)
+                        .tactile(pressedScale = 0.985f) { openId = t.id }.padding(16.dp)
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(t.name, color = L.text, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))

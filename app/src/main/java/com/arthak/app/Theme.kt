@@ -257,7 +257,7 @@ fun IconAction(
     modifier: Modifier = Modifier, tint: Color = L.muted, iconSize: Dp = 20.dp
 ) {
     Box(
-        modifier.size(40.dp).tactile(onClick = onClick, pressedScale = 0.94f),
+        modifier.size(44.dp).tactile(pressedScale = 0.94f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(iconSize))

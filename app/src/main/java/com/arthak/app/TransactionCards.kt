@@ -2,7 +2,6 @@ package com.arthak.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -287,7 +286,10 @@ internal fun TxnHeadIcon(t: Txn, people: Map<Long, String>, size: Dp = 36.dp) {
     when {
         t.type == "TRANSFER" -> HeadTile("Transfer", size, stored = "swap")
         t.type.startsWith("PERSON") -> HeadTile(people[t.personId] ?: "People", size, stored = "person")
-        else -> HeadTile(t.category, size)
+        else -> HeadTile(
+            t.category, size,
+            kind = if (t.type == "INCOME") "INCOME" else "EXPENSE"
+        )
     }
 }
 
@@ -323,7 +325,7 @@ internal fun TxnCardRow(
     Column(
         modifier.fillMaxWidth().clip(shape).background(txnCardFill())
             .txnCardOutline(slot, L.dayCardBorder, TXN_CARD_RADIUS)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.tactile(pressedScale = 0.995f, onClick = onClick) else Modifier)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),

@@ -105,11 +105,53 @@ object ReminderNotifier {
             val p = AppPrefs.get(app)
             val now = System.currentTimeMillis()
             if (!p.tryClaimPrompt(pkg, now, p.cooldownMs())) return@launch
-            val pid = AppDatabase.get(app).dao().insertPending(
+            val dao = AppDatabase.get(app).dao()
+            val pid = dao.insertPending(
                 Pending(time = now, pkg = pkg, label = label, accountId = accountId)
             )
-            post(app, pid, pkg, label, accountId)
+            val accountName = if (accountId != 0L) {
+                dao.allAccounts().firstOrNull { it.id == accountId }?.name.orEmpty()
+            } else ""
+            post(app, pid, pkg, label, accountId, accountName)
+            // Keep an already visible summary or check-in count in step with the new prompt.
+            syncPendingOverview(app, dao.pendingCount())
         }
+    }
+
+    /** Cancel every prompt notice tied to rows that were answered, dismissed or expired. */
+    fun cancelPromptNotices(c: Context, ids: Iterable<Long>) {
+        val nm = NotificationManagerCompat.from(c)
+        ids.forEach { nm.cancel(pendingNotificationTag(it), pendingNotificationId(it)) }
+    }
+
+    /** Restore replaces the pending table, so notices from the replaced rows must not linger. */
+    fun cancelAllPromptNotices(c: Context) {
+        val active = runCatching {
+            c.getSystemService(NotificationManager::class.java).activeNotifications
+        }.getOrNull().orEmpty()
+        val nm = NotificationManagerCompat.from(c)
+        active.forEach { sbn ->
+            if (sbn.tag?.startsWith("pending:") == true) nm.cancel(sbn.tag, sbn.id)
+        }
+        nm.cancel(ID_SUMMARY)
+        nm.cancel(CheckinNotifier.ID)
+    }
+
+    private fun hasActiveUntagged(c: Context, id: Int): Boolean = runCatching {
+        c.getSystemService(NotificationManager::class.java).activeNotifications
+            .any { it.id == id && it.tag == null }
+    }.getOrDefault(false)
+
+    /** Keeps summary/check-in notices in step after a prompt is logged, ignored or expires. */
+    fun syncPendingOverview(c: Context, remaining: Int) {
+        val nm = NotificationManagerCompat.from(c)
+        if (remaining <= 0) {
+            nm.cancel(ID_SUMMARY)
+            nm.cancel(CheckinNotifier.ID)
+            return
+        }
+        if (hasActiveUntagged(c, ID_SUMMARY)) summary(c, remaining)
+        if (hasActiveUntagged(c, CheckinNotifier.ID)) CheckinNotifier.show(c, remaining)
     }
 
     /** One summary for the latest quiet scan. No amount or merchant is read from anywhere. */
@@ -117,6 +159,7 @@ object ReminderNotifier {
     fun summary(c: Context, count: Int) {
         ensureChannels(c)
         val nm = NotificationManagerCompat.from(c)
+        if (count <= 0) { nm.cancel(ID_SUMMARY); return }
         if (!nm.areNotificationsEnabled()) return
         val pub = NotificationCompat.Builder(c, CH)
             .setSmallIcon(R.drawable.ic_stat_rupee)
@@ -130,6 +173,7 @@ object ReminderNotifier {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(pub)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(activityPi(c, 8001, null) { putExtra(Extras.OPEN, "unlogged") })
             .build())
     }
@@ -234,7 +278,7 @@ object ReminderNotifier {
     }
 
     @SuppressLint("MissingPermission")
-    private fun post(c: Context, pid: Long, pkg: String, label: String, accountId: Long) {
+    private fun post(c: Context, pid: Long, pkg: String, label: String, accountId: Long, accountName: String) {
         ensureChannels(c)
         val nm = NotificationManagerCompat.from(c)
         if (!nm.areNotificationsEnabled()) return
@@ -278,6 +322,7 @@ object ReminderNotifier {
             .setContentTitle("Did you pay via $label?")
             .setContentText(
                 if (appLocked) "Open Arthak and unlock to log it."
+                else if (accountName.isNotBlank()) "Linked to $accountName. Choose expense, income or ignore."
                 else "Choose expense, income or ignore. You enter the details."
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -321,6 +366,7 @@ object CheckinNotifier {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(pub)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(activityPi(c, 7001, if (pending > 0) null else "EXPENSE") {
                 if (pending > 0) putExtra(Extras.OPEN, "unlogged")
                 putExtra(Extras.NOTIF_ID, ID)

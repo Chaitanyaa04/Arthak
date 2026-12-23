@@ -16,9 +16,6 @@ import kotlin.math.floor
  */
 const val HISTORY_KEEP = 20_000
 
-/** A hand-entered expense this close to a payment prompt is treated as that payment. */
-private const val PROMPT_MATCH_WINDOW_MS = 30 * 60_000L
-
 /** A saved entry plus the prompt ids it closed, so callers can clear those notifications. */
 data class SaveOutcome(val id: Long, val closedPrompts: List<Long> = emptyList())
 
@@ -321,7 +318,9 @@ class Repository(private val db: AppDatabase) {
         }
     }
 
-    suspend fun deleteAccount(id: Long) = db.withTransaction {
+    /** Archives an account and returns the pending prompt ids it removed. */
+    suspend fun deleteAccount(id: Long): List<Long> = db.withTransaction {
+        val pendingIds = d.allPending().filter { it.accountId == id }.map { it.id }
         // Archiving keeps transfer and settlement rows as audit history for balances and debts.
         d.allTxns().filter {
             (it.accountId == id || it.toAccountId == id) &&
@@ -337,6 +336,7 @@ class Repository(private val db: AppDatabase) {
         // Keep the account row so recycled transactions can still point at it.
         d.archiveAccount(id)
         record("ACCOUNT", id, "ARCHIVE", JSONObject().put("id", id).toString())
+        pendingIds
     }
 
     /** Reconcile one account to a real-world balance with a dedicated Adjustment row. */
@@ -545,18 +545,13 @@ class Repository(private val db: AppDatabase) {
 
     /**
      * Closes payment prompts this entry answers. Only `pending` rows are deleted; the ledger,
-     * budgets, backups and schema are untouched. A new expense or income on the prompt's
-     * account within [PROMPT_MATCH_WINDOW_MS] is that payment, logged by hand.
+     * budgets, backups and schema are untouched. A new expense or income on a prompt's linked
+     * account (or a fresh unlinked prompt) is that payment, logged by hand.
      */
     private suspend fun closePrompts(t: Txn?, explicitId: Long): List<Long> {
-        val ids = LinkedHashSet<Long>()
-        if (explicitId != 0L) ids.add(explicitId)
-        if (t != null && (t.type == "EXPENSE" || t.type == "INCOME")) {
-            val from = System.currentTimeMillis() - PROMPT_MATCH_WINDOW_MS
-            d.pendingForAccountSince(t.accountId, from).forEach { ids.add(it.id) }
-        }
+        val ids = PendingPromptMatch.closedBySave(d.allPending(), explicitId, t, System.currentTimeMillis())
         ids.forEach { d.deletePending(it) }
-        return ids.toList()
+        return ids
     }
 
     /** Prompts older than [olderThanMs] no longer describe anything the user remembers. */
@@ -657,6 +652,7 @@ class Repository(private val db: AppDatabase) {
 
     suspend fun deleteRecurring(id: Long) = d.deleteRecurring(id)
     suspend fun deletePending(id: Long) = d.deletePending(id)
+    suspend fun pendingCount(): Int = d.pendingCount()
     suspend fun clearPendingExtras() = d.clearPendingExtras()
     suspend fun addCategory(name: String, kind: String, icon: String = "") = db.withTransaction {
         val clean = HeadsMath.cleanName(name)

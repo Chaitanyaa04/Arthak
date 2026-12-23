@@ -147,7 +147,7 @@ private fun MiscDock(
     Row(
         modifier.fillMaxWidth().clip(shape).background(L.raised)
             .border(1.dp, L.border.copy(alpha = 0.9f), shape)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
+            .tactile(pressedScale = 0.99f, onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -246,7 +246,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                                 Column(
                                     Modifier.width(158.dp).clip(RoundedCornerShape(18.dp)).background(L.surface)
                                         .border(1.dp, L.border, RoundedCornerShape(18.dp))
-                                        .clickable { openGroupId = g.id; groupSettleError = "" }.padding(14.dp)
+                                        .tactile(pressedScale = 0.98f) { openGroupId = g.id; groupSettleError = "" }.padding(14.dp)
                                 ) {
                                     Text(g.name, color = L.text, fontSize = 15.sp, maxLines = 1)
                                     Spacer(Modifier.height(6.dp))
@@ -267,7 +267,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(L.surface)
                             .border(1.dp, L.border, RoundedCornerShape(20.dp))
-                            .clickable { openId = p.id }.padding(12.dp, 14.dp),
+                            .tactile(pressedScale = 0.98f) { openId = p.id }.padding(12.dp, 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Avatar(p.name, p.photoUri, 50)

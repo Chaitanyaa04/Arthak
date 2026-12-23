@@ -25,9 +25,6 @@ const val OVERALL = "__overall__"
 const val DAY_PREFIX = "D|"
 const val DAY_OVERALL = "D|__overall__"
 
-/** A payment prompt older than a day is stale noise, not an unlogged payment. */
-private const val PROMPT_TTL_MS = 24 * 60 * 60_000L
-
 fun startOfDay(ms: Long): Long {
     val z = ZoneId.systemDefault()
     return Instant.ofEpochMilli(ms).atZone(z).toLocalDate().atStartOfDay(z).toInstant().toEpochMilli()
@@ -279,14 +276,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun quickSave(t: Txn, onDone: (String, Txn) -> Unit = { _, _ -> }) = viewModelScope.launch {
         if (!saving.compareAndSet(false, true)) return@launch
         try {
+            // A quick tile opened from a payment prompt keeps that prompt's linked account.
+            val prompt = headFirst.value?.takeIf { it.pendingId != 0L }
+            val linkedAcc = prompt?.accountId?.takeIf { id -> id != 0L && accounts.value.any { it.id == id } }
+            val sourceId = linkedAcc ?: t.accountId
             // The source account can have been archived/deleted since the tile was pinned.
-            if (accounts.value.none { it.id == t.accountId }) { quickDraft(t); return@launch }
+            if (accounts.value.none { it.id == sourceId }) { quickDraft(t); return@launch }
             val copy = t.copy(
                 id = 0, date = today(), createdAt = 0, personId = 0, owed = 0.0,
+                accountId = sourceId,
                 toAccountId = null, tripId = 0, routeFrom = "", routeTo = "",
                 items = if (splitGroupId(t.items) == 0L) t.items else ""
             )
-            val saved = repo.saveWithRepeat(copy, "NEVER", 0)
+            val saved = repo.saveWithRepeat(copy, "NEVER", prompt?.pendingId ?: 0L)
             cancelPrompts(saved.closedPrompts)
             headFirst.value = null
             draft.value = null
@@ -299,14 +301,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The "ask first" path: open the normal form prefilled with the quick entry, dated today. */
     fun quickDraft(t: Txn) {
+        val prompt = headFirst.value?.takeIf { it.pendingId != 0L }
+        val linkedAcc = prompt?.accountId?.takeIf { id -> id != 0L && accounts.value.any { it.id == id } }
         entryGeneration.value += 1
         headFirst.value = null
         draft.value = Draft(
             type = t.type, amount = fmtAmt(t.amount), merchant = t.merchant, note = t.note,
-            date = today(), category = t.category, accountId = t.accountId, tag = t.tag,
+            date = today(), category = t.category, accountId = linkedAcc ?: t.accountId, tag = t.tag,
             exclude = t.excludeFromBudget,
             items = if (splitGroupId(t.items) == 0L) t.items else "",
-            routeFrom = t.routeFrom, routeTo = t.routeTo, tripId = t.tripId
+            routeFrom = t.routeFrom, routeTo = t.routeTo, tripId = t.tripId,
+            pendingId = prompt?.pendingId ?: 0L, fromPkg = prompt?.fromPkg.orEmpty()
         )
     }
 
@@ -332,15 +337,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A payment prompt opens the head tray first; amount and merchant are entered manually. */
-    fun fromReminder(type: String, accountId: Long, pendingId: Long, pkg: String = "") =
+    fun fromReminder(type: String, accountId: Long, pendingId: Long, pkg: String = "") {
+        if (pendingId != 0L) {
+            NotificationManagerCompat.from(getApplication())
+                .cancel(pendingNotificationTag(pendingId), pendingNotificationId(pendingId))
+        }
         openEntry(draftFor(type, accountId, 0L, pendingId).copy(fromPkg = pkg), type != "TRANSFER")
+    }
 
     fun fromPending(p: Pending, type: String) = fromReminder(type, p.accountId, p.id, p.pkg)
 
     fun dismissPending(p: Pending) = viewModelScope.launch {
         repo.deletePending(p.id)
-        NotificationManagerCompat.from(getApplication<Application>())
-            .cancel(pendingNotificationTag(p.id), pendingNotificationId(p.id))
+        cancelPrompts(listOf(p.id))
     }
 
     fun save(t: Txn, repeat: String, pendingId: Long) = viewModelScope.launch {
@@ -386,11 +395,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** A closed prompt must not leave its notification behind. */
-    private fun cancelPrompts(ids: List<Long>) {
-        if (ids.isEmpty()) return
-        val nm = NotificationManagerCompat.from(getApplication<Application>())
-        ids.forEach { nm.cancel(pendingNotificationTag(it), pendingNotificationId(it)) }
+    /** A closed prompt must not leave its notice, summary or check-in count behind. */
+    private suspend fun cancelPrompts(ids: List<Long>) {
+        val app = getApplication<Application>()
+        ReminderNotifier.cancelPromptNotices(app, ids)
+        ReminderNotifier.syncPendingOverview(app, repo.pendingCount())
     }
 
     /** Deletes a whole split as one action and hands back every row so Undo can restore them all. */
@@ -481,7 +490,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteAccount(id: Long) = viewModelScope.launch {
-        repo.deleteAccount(id)
+        val closedPrompts = repo.deleteAccount(id)
+        cancelPrompts(closedPrompts)
         syncCardDue()
     }
     fun setDailyLimit(
@@ -622,6 +632,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (r.isSuccess) {
             syncCardDue()
             refreshOldAdjustments()
+            cancelPrompts(repo.expirePrompts(PROMPT_TTL_MS))
         }
         done(r.fold(
             { "Restored $it transactions" },

@@ -859,6 +859,7 @@ object BackupManager {
                 }
             }
             if (c != null) {
+                ReminderNotifier.cancelAllPromptNotices(c)
                 AppPrefs.get(c).reconcileAfterRestore(
                     monthlyOnly = b.monthlyOnly,
                     accountIds = b.accounts.map { it.id }.toSet(),

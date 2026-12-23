@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
@@ -216,7 +217,12 @@ fun LedgerScreen(
         }
         if (period == "TODAY" && offset == 0 && !isSearch && pending.isNotEmpty()) {
             item(key = "ph") { Cap("Unlogged payments · ${pending.size}", Modifier.padding(24.dp, 16.dp, 24.dp, 4.dp), color = L.red) }
-            items(pending, key = { "p${it.id}" }) { p -> PendingRow(p, onPending) }
+            items(pending, key = { "p${it.id}" }) { p ->
+                val accountName = accs.firstOrNull { it.id == p.accountId }?.let {
+                    if (it.archived) "${it.name} (archived)" else it.name
+                }.orEmpty()
+                PendingRow(p, accountName, onPending)
+            }
         }
         if (period == "MONTH" && !isSearch) {
             item(key = "dh") { Cap("Days", Modifier.padding(24.dp, 16.dp, 24.dp, 4.dp), color = L.text) }
@@ -288,9 +294,10 @@ fun LedgerScreen(
 }
 
 @Composable
-fun PendingRow(p: Pending, onAction: (Pending, String) -> Unit) {
+fun PendingRow(p: Pending, accountName: String = "", onAction: (Pending, String) -> Unit) {
     val whenText = Instant.ofEpochMilli(p.time).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH))
+    val meta = if (accountName.isNotBlank()) "$accountName · $whenText" else whenText
     Column {
         Row(Modifier.padding(24.dp, 12.dp), verticalAlignment = Alignment.Top) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(13.dp)).background(L.red.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
@@ -298,9 +305,9 @@ fun PendingRow(p: Pending, onAction: (Pending, String) -> Unit) {
             }
             Spacer(Modifier.width(14.dp))
             Column {
-                Text("Payment via ${p.label}", color = L.text, fontSize = 15.sp, maxLines = 1)
+                Text("Payment via ${p.label}", color = L.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
-                Text(whenText, color = L.muted, fontSize = 12.sp)
+                Text(meta, color = L.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Expense", true) { onAction(p, "EXPENSE") }

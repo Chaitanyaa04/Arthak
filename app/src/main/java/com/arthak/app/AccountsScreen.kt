@@ -367,7 +367,8 @@ private fun dueInShort(days: Long?): String = when {
 private fun AddCard(onClick: () -> Unit) {
     val shape = RoundedCornerShape(22.dp)
     Box(
-        Modifier.fillMaxWidth().height(ACCOUNT_CARD_HEIGHT).clip(shape).border(1.dp, L.border, shape).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().height(ACCOUNT_CARD_HEIGHT).clip(shape).border(1.dp, L.border, shape)
+            .tactile(pressedScale = 0.985f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {

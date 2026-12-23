@@ -30,7 +30,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
         when (i.action) {
             Extras.ACTION_IGNORE, Extras.ACTION_WRONG -> {
                 cancelNotice()
-                if (pid > 0L) async(c) { it.dao().deletePending(pid) }
+                if (pid > 0L) async(c) {
+                    it.dao().deletePending(pid)
+                    ReminderNotifier.syncPendingOverview(c, it.dao().pendingCount())
+                }
             }
             // Swiping a prompt away only hides its notice; the stored row stays for later logging.
             Extras.ACTION_DISMISS -> cancelNotice()

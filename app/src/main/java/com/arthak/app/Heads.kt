@@ -1,5 +1,7 @@
 package com.arthak.app
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -193,15 +195,17 @@ val LocalHeadIcons = compositionLocalOf<Map<String, String>> { emptyMap() }
 @Composable
 fun HeadTile(
     name: String, size: Dp = 40.dp, modifier: Modifier = Modifier,
-    stored: String? = null, emphasized: Boolean = false
+    stored: String? = null, emphasized: Boolean = false, kind: String? = null
 ) {
-    val key = (stored ?: LocalHeadIcons.current[name])?.takeIf { it in HEAD_ICON_MAP } ?: guessIconKey(name)
+    val icons = LocalHeadIcons.current
+    val chosen = stored ?: if (kind != null) icons["$kind|$name"] else icons[name]
+    val key = chosen?.takeIf { it in HEAD_ICON_MAP } ?: guessIconKey(name)
     // Each head keeps its own hue even when selected; selection only brightens it.
     val own = headColor(name, L.dark)
-    val col = if (emphasized) lerp(own, L.text, 0.45f) else own
+    val col = if (emphasized) lerp(own, L.text, 0.58f) else own
     Box(
         modifier.size(size).clip(RoundedCornerShape(size * 0.32f))
-            .background(col.copy(alpha = if (emphasized) 0.36f else 0.24f)),
+            .background(col.copy(alpha = if (emphasized) 0.30f else 0.22f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(HEAD_ICON_MAP.getValue(key), contentDescription = null, tint = col, modifier = Modifier.size(size * 0.55f))
@@ -210,22 +214,30 @@ fun HeadTile(
 
 // ---------------------------------------------------------------- quick strip
 @Composable
-fun HeadChoice(name: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+fun HeadChoice(
+    name: String, selected: Boolean, modifier: Modifier = Modifier,
+    kind: String? = null, onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(18.dp)
+    val fill by animateColorAsState(
+        if (selected) L.text.copy(alpha = 0.055f) else Color.Transparent,
+        tween(180), label = "headChoiceFill"
+    )
+    val label by animateColorAsState(
+        if (selected) L.text else L.muted, tween(180), label = "headChoiceLabel"
+    )
     Column(
-        modifier.clip(shape).semantics { this.selected = selected }.clickable(onClick = onClick).padding(vertical = 6.dp),
+        modifier.fillMaxWidth().clip(shape).background(fill)
+            .semantics { this.selected = selected }
+            .tactile(pressedScale = 0.96f, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        HeadTile(name, 52.dp, emphasized = selected)
-        Spacer(Modifier.height(3.dp))
-        Box(
-            Modifier.width(18.dp).height(3.dp).clip(CircleShape)
-                .background(headColor(name, L.dark).copy(alpha = if (selected) 1f else 0.5f))
-        )
-        Spacer(Modifier.height(2.dp))
+        HeadTile(name, 52.dp, emphasized = selected, kind = kind)
+        Spacer(Modifier.height(5.dp))
         Text(
             name,
-            color = if (selected) L.text else L.muted,
+            color = label,
             fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 2.dp)
@@ -248,8 +260,9 @@ fun PinnedMore(onMore: () -> Unit, height: Dp = 48.dp) {
 
 /** A scrollable strip of up to 15 heads, plus a pinned "..." for the full tray. */
 @Composable
-fun HeadStrip(    names: List<String>, selected: String, onPick: (String) -> Unit, onMore: () -> Unit,
-    limit: Int = 15
+fun HeadStrip(
+    names: List<String>, selected: String, onPick: (String) -> Unit, onMore: () -> Unit,
+    limit: Int = 15, kind: String? = null
 ) {
     val shown = names.take(limit)
     val scroll = rememberScrollState()
@@ -273,14 +286,7 @@ fun HeadStrip(    names: List<String>, selected: String, onPick: (String) -> Uni
     Row(verticalAlignment = Alignment.Top) {
         Row(Modifier.weight(1f).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             shown.forEach { n ->
-                val isSel = n == selected
-                Box(
-                    Modifier.clip(RoundedCornerShape(16.dp))
-                        .background(if (isSel) L.accent.copy(alpha = 0.16f) else androidx.compose.ui.graphics.Color.Transparent)
-                        .then(if (isSel) Modifier.border(1.dp, L.accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp)) else Modifier)
-                ) {
-                    HeadChoice(n, isSel, Modifier.width(66.dp)) { onPick(n) }
-                }
+                HeadChoice(n, n == selected, Modifier.width(66.dp), kind = kind) { onPick(n) }
             }
         }
         Box(Modifier.padding(top = 12.dp)) { PinnedMore(onMore, 52.dp) }
@@ -536,7 +542,7 @@ fun HeadsSheet(
             }
             if (q.isBlank() && popular.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "hp") { Cap("Most used", Modifier.padding(8.dp, 12.dp, 8.dp, 2.dp), color = L.text) }
-                items(popular, key = { "p$it" }) { n -> HeadChoice(n, n == selected) { onPick(n, kind) } }
+                items(popular, key = { "p$it" }) { n -> HeadChoice(n, n == selected, kind = kind) { onPick(n, kind) } }
             }
             HEAD_GROUPS.forEachIndexed { index, group ->
                 val inGroup = grouped[index].orEmpty()
@@ -550,7 +556,7 @@ fun HeadsSheet(
                             Num(inGroup.size.toString(), size = 12.sp, color = L.muted)
                         }
                     }
-                    items(inGroup, key = { "a${index}_$it" }) { n -> HeadChoice(n, n == selected) { onPick(n, kind) } }
+                    items(inGroup, key = { "a${index}_$it" }) { n -> HeadChoice(n, n == selected, kind = kind) { onPick(n, kind) } }
                 }
             }
         }
@@ -633,7 +639,10 @@ fun QuickPickSheet(
                         }.padding(horizontal = 24.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        HeadTile(t.category.ifBlank { "Other" }, 34.dp, emphasized = on)
+                        HeadTile(
+                            t.category.ifBlank { "Other" }, 34.dp, emphasized = on,
+                            kind = if (t.type == "INCOME") "INCOME" else "EXPENSE"
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(quickTitle(t), color = L.text, fontSize = 14.sp, maxLines = 1)

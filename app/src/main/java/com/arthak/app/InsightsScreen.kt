@@ -1154,7 +1154,7 @@ fun Ranked(title: String, rows: List<Pair<String, Double>>, heads: Boolean = fal
         if (top.isEmpty()) Text("No data yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         top.forEach { (name, v) ->
             Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { onClick(name) } else Modifier).padding(horizontal = 24.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (heads) { HeadTile(name, 30.dp); Spacer(Modifier.width(12.dp)) }
+                if (heads) { HeadTile(name, 30.dp, kind = "EXPENSE"); Spacer(Modifier.width(12.dp)) }
                 Column(Modifier.weight(1f)) { Text(name, color = L.text, fontSize = 14.sp, maxLines = 1); Spacer(Modifier.height(6.dp)); ThinProgress(v, maxV, height = 3.dp) }
                 Spacer(Modifier.width(12.dp)); Num(inrS(v), size = 14.sp)
                 if (onClick != null) Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
