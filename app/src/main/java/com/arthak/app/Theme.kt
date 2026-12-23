@@ -48,6 +48,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -105,25 +106,25 @@ data class LedgerColors(
  * visible outline. Pure black on near-black made controls hard to tell apart.
  */
 val OledColors = LedgerColors(
-    bg = Color(0xFF000000), surface = Color(0xFF141414), raised = Color(0xFF202020), border = Color(0xFF3A3A3A),
-    text = Color(0xFFF7F7F7), muted = Color(0xFF9C9C9C),
+    bg = Color(0xFF000000), surface = Color(0xFF121212), raised = Color(0xFF1E1E1E), border = Color(0xFF333333),
+    text = Color(0xFFF5F5F5), muted = Color(0xFF9A9A9A),
     accent = Color(0xFFFFFFFF), onAccent = Color(0xFF000000),
     green = Color(0xFF4ADE80), red = Color(0xFFF87171), warn = Color(0xFFE0A07A),
     dayCardFill = Color.Transparent, dayCardBorder = Color.White.copy(alpha = 0.14f)
 )
 val PaperColors = LedgerColors(
-    bg = Color(0xFFFAFAFA), surface = Color(0xFFFFFFFF), raised = Color(0xFFF2F2F2), border = Color(0xFFDCDCDC),
-    text = Color(0xFF111111), muted = Color(0xFF5F5F5F),
-    accent = Color(0xFF000000), onAccent = Color(0xFFFFFFFF),
-    green = Color(0xFF2E7D32), red = Color(0xFFB91C1C), warn = Color(0xFFA8532B),
-    dayCardFill = Color(0xFFFFFFFF), dayCardBorder = Color.Transparent, dark = false
+    bg = Color(0xFFF6F4EF), surface = Color(0xFFFFFEFB), raised = Color(0xFFEEEBE4), border = Color(0xFFDCD7CC),
+    text = Color(0xFF1A1815), muted = Color(0xFF665F55),
+    accent = Color(0xFF1C1A17), onAccent = Color(0xFFFFFEFB),
+    green = Color(0xFF2E6B45), red = Color(0xFFB3261E), warn = Color(0xFFA2542A),
+    dayCardFill = Color(0xFFFFFEFB), dayCardBorder = Color.Transparent, dark = false
 )
 val SoftDarkColors = LedgerColors(
-    bg = Color(0xFF111214), surface = Color(0xFF1B1D21), raised = Color(0xFF282C33), border = Color(0xFF42464F),
-    text = Color(0xFFECECEC), muted = Color(0xFFA5A5A5),
-    accent = Color(0xFFE8E8E8), onAccent = Color(0xFF111214),
-    green = Color(0xFF6EE7A0), red = Color(0xFFF87171), warn = Color(0xFFE0A07A),
-    dayCardFill = Color(0xFF282C33), dayCardBorder = Color.Transparent
+    bg = Color(0xFF101114), surface = Color(0xFF181A1E), raised = Color(0xFF23262C), border = Color(0xFF343841),
+    text = Color(0xFFEDEDEF), muted = Color(0xFFA1A5AE),
+    accent = Color(0xFFECECEE), onAccent = Color(0xFF101114),
+    green = Color(0xFF72DDA0), red = Color(0xFFF07C7C), warn = Color(0xFFDFA27F),
+    dayCardFill = Color(0xFF23262C), dayCardBorder = Color.Transparent
 )
 
 val LocalLedger = staticCompositionLocalOf { OledColors }
@@ -189,7 +190,7 @@ fun inrS(v: Double): String = fmtMoney(v, LocalNegParen.current)
 @Composable
 fun Cap(t: String, modifier: Modifier = Modifier, color: Color = L.muted) =
     Text(t.uppercase(Locale.ROOT), modifier, color = color,
-        style = TextStyle(fontSize = 11.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
+        style = TextStyle(fontSize = 11.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
 
 /** Any number/amount: tabular figures. */
 @Composable
@@ -249,6 +250,20 @@ fun BrandMark(size: Dp = 22.dp, modifier: Modifier = Modifier) {
     )
 }
 
+/** Small toolbar action with a comfortable touch target and quiet press feedback. */
+@Composable
+fun IconAction(
+    icon: ImageVector, contentDescription: String, onClick: () -> Unit,
+    modifier: Modifier = Modifier, tint: Color = L.muted, iconSize: Dp = 20.dp
+) {
+    Box(
+        modifier.size(40.dp).tactile(onClick = onClick, pressedScale = 0.94f),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
 @Composable
 fun Hairline(modifier: Modifier = Modifier) =
     Box(modifier.fillMaxWidth().height(1.dp).background(L.border))
@@ -258,12 +273,18 @@ fun Hairline(modifier: Modifier = Modifier) =
 fun DayDivider(modifier: Modifier = Modifier) =
     Box(modifier.fillMaxWidth().height(1.dp).background(L.muted.copy(alpha = 0.45f)))
 
-/** Springy press feedback, so every tap feels physical. */
+/** Subtle springy press feedback, so a tap feels physical without the wobble. */
 @Composable
-fun Modifier.tactile(onClick: () -> Unit): Modifier {
+fun Modifier.tactile(onClick: () -> Unit): Modifier = tactile(0.97f, onClick)
+
+@Composable
+fun Modifier.tactile(pressedScale: Float, onClick: () -> Unit): Modifier {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.95f else 1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 600f), label = "press")
+    val sc by animateFloatAsState(
+        if (pressed) pressedScale else 1f,
+        spring(dampingRatio = 0.82f, stiffness = 700f), label = "press"
+    )
     return this.graphicsLayer { scaleX = sc; scaleY = sc }.clickable(interactionSource = src, indication = null, onClick = onClick)
 }
 
@@ -295,7 +316,7 @@ fun MonoButton(
         contentAlignment = Alignment.Center
     ) {
         Text(t.uppercase(Locale.ROOT), color = if (filled) L.onAccent else if (danger) L.red else L.text,
-            style = TextStyle(fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium))
+            style = TextStyle(fontSize = 12.sp, letterSpacing = 0.9.sp, fontWeight = FontWeight.Medium))
     }
 }
 
@@ -328,8 +349,8 @@ fun Chip(
             .semantics { this.selected = isSelected }
             .then(
                 if (selected) Modifier
-                    .background(L.accent.copy(alpha = 0.14f))
-                    .border(1.dp, L.accent.copy(alpha = 0.35f), shape)
+                    .background(L.accent.copy(alpha = 0.12f))
+                    .border(1.dp, L.accent.copy(alpha = 0.32f), shape)
                 else Modifier.border(1.dp, L.border.copy(alpha = 0.8f), shape).background(L.surface)
             )
             .then(gesture)
@@ -572,8 +593,9 @@ fun ThinProgress(
     track: Color = L.border, fill: Color = L.accent
 ) {
     val frac = if (max > 0.0) (value / max).toFloat().coerceIn(0f, 1f) else 0f
+    val shown by animateFloatAsState(frac, tween(380, easing = FastOutSlowInEasing), label = "progress")
     Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(height / 2)).background(track)) {
-        Box(Modifier.fillMaxWidth(frac).fillMaxHeight().clip(RoundedCornerShape(height / 2)).background(fill))
+        Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(RoundedCornerShape(height / 2)).background(fill))
     }
 }
 

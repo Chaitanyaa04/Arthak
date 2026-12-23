@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
@@ -40,6 +39,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,15 +134,25 @@ fun AccountCard(
                 if (dark) Modifier
                 else Modifier.border(1.dp, lerp(base, Color.Black, 0.16f).copy(alpha = 0.26f), shape)
             )
-            .padding(20.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(a.name, color = fg, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Cap(typeName(a.type), color = fgMuted)
-                    if (onEdit != null) Box(
+            // Name owns the row; the type sits underneath so long names can still ellipsize.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        a.name, color = fg, fontSize = 17.sp, lineHeight = 20.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        typeName(a.type), color = fgMuted, fontSize = 10.5.sp,
+                        lineHeight = 12.sp, letterSpacing = 0.6.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (onEdit != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
                         Modifier.size(44.dp).clip(CircleShape).tactile(onEdit),
                         contentAlignment = Alignment.Center
                     ) {
@@ -159,25 +169,40 @@ fun AccountCard(
                     Modifier.fillMaxWidth().weight(1f)
                 )
             } else {
+                // Every non-credit account uses the same balance + sparkline layout.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f)) {
                         val owedCard = a.type == "CARD" && balance < -0.004
-                        Cap(if (owedCard) "You owe" else "Balance", color = fgMuted)
-                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (owedCard) "YOU OWE" else "BALANCE", color = fgMuted, fontSize = 11.sp,
+                            lineHeight = 12.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
                         val txt = when { hide -> "••••••"; owedCard -> inrS(balance); else -> balanceText(balance, parens) }
-                        Num(txt, size = 30.sp, color = if (owedCard) L.red else fg, weight = FontWeight.Light)
+                        Text(
+                            txt, color = if (owedCard) L.red else fg,
+                            style = TextStyle(
+                                fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.Light,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
                     if (a.type == "CARD") {
                         // A card without a saved cycle still gets a quiet way in instead of a
                         // sparkline that hides the fact that statements exist.
                         Box(
-                            Modifier.height(46.dp).clip(RoundedCornerShape(13.dp))
+                            Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(13.dp))
                                 .border(1.dp, if (dark) Color.White.copy(alpha = 0.24f) else L.border, RoundedCornerShape(13.dp))
                                 .tactile { onEdit?.invoke() }
                                 .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Set billing cycle", color = fg, fontSize = 12.5.sp, maxLines = 1)
+                            Text(
+                                "Set billing cycle", color = fg, fontSize = 12.5.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     } else {
                         Sparkline(
@@ -216,101 +241,108 @@ private fun CardBillBody(
     }
     Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
         Column {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Cap("Current balance", color = muted)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    when {
-                        hide -> "TOTAL ••••"
-                        credit -> "CREDIT ${inrS(bill.credit)}"
-                        else -> "TOTAL ${inrS(bill.outstanding)}"
-                    },
-                    color = muted, fontSize = 10.5.sp, letterSpacing = 0.6.sp,
-                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.height(2.dp))
-            Num(
+            Text(
+                "CURRENT BALANCE", color = muted, fontSize = 11.sp, lineHeight = 12.sp,
+                letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
                 when {
                     hide -> "••••••"
                     currentCredit -> "Credit ${inrS(-bill.currentBalance)}"
                     else -> inrS(bill.currentBalance)
                 },
-                size = 30.sp,
                 color = when { hide -> fg; currentCredit -> L.green; else -> fg },
-                weight = FontWeight.Light
+                style = TextStyle(
+                    fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.Light,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(1.dp))
+            Text(
+                when {
+                    hide -> "Total ••••"
+                    credit -> "Credit ${inrS(bill.credit)}"
+                    else -> "Outstanding ${inrS(bill.outstanding)}"
+                },
+                color = muted, fontSize = 11.sp, lineHeight = 12.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (showSettlement) {
+                // A due-soon warning opens the Transfer sheet; otherwise the line opens
+                // the statement history.
+                val lineClick = if (dueSoon) onPay ?: onStatement else onStatement
                 Row(
-                    Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(10.dp)),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .then(if (lineClick != null) Modifier.clickable(onClick = lineClick) else Modifier)
+                        .padding(vertical = 1.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // A due-soon warning opens the Transfer sheet; otherwise the line opens
-                    // the statement history.
-                    val lineClick = if (dueSoon) onPay ?: onStatement else onStatement
-                    Row(
-                        Modifier.weight(1f).fillMaxHeight()
-                            .then(if (lineClick != null) Modifier.clickable(onClick = lineClick) else Modifier),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Settlement · ${if (hide) "••••" else inrS(settlement)}",
-                                color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                            val line = if (due != null && due.dueDate != null) buildString {
-                                append(due.label)
-                                append(" · ").append(statementStatus(due))
-                                append(" · due ").append(dayShort(due.dueDate))
-                                append(" · ").append(dueInShort(days))
-                            } else bill.previous?.let {
-                                "${it.label} · ${statementStatus(it)}"
-                            } ?: "Opening balance"
-                            Text(
-                                line, color = dueColor, fontSize = 10.5.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (!dueSoon && onStatement != null) {
-                            Icon(Icons.Rounded.ChevronRight, "Open statements", tint = muted,
-                                modifier = Modifier.size(16.dp))
-                        }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Settlement · ${if (hide) "••••" else inrS(settlement)}",
+                            color = fg, fontSize = 12.5.sp, lineHeight = 15.sp,
+                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        val line = if (due != null && due.dueDate != null) buildString {
+                            append(due.label)
+                            append(" · due ").append(dayShort(due.dueDate))
+                            append(" · ").append(dueInShort(days))
+                        } else bill.previous?.let {
+                            "${it.label} · ${statementStatus(it)}"
+                        } ?: "Opening balance"
+                        Text(
+                            line, color = dueColor, fontSize = 10.5.sp, lineHeight = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
                     if (dueSoon && onPay != null) {
+                        Spacer(Modifier.width(8.dp))
                         Box(
-                            Modifier.widthIn(min = 52.dp).fillMaxHeight()
-                                .clip(RoundedCornerShape(10.dp))
+                            Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(10.dp))
                                 .border(1.dp, dueColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                                .tactile(onPay),
+                                .tactile(onPay).padding(horizontal = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Pay", color = dueColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            Text(
+                                "Pay", color = dueColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (owed && onPay != null) {
                     Box(
-                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
+                        Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
                             .background(fg).tactile(onPay),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Pay bill", color = if (L.dark) base else L.surface, fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(
+                            "Pay bill", color = if (L.dark) base else L.surface, fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
                 if (onStatement != null) {
                     Box(
-                        Modifier.weight(if (owed && onPay != null) 0.8f else 1f).fillMaxHeight()
+                        Modifier.weight(if (owed && onPay != null) 0.8f else 1f).heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(12.dp)).border(1.dp, fg.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
                             .tactile(onStatement),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (credit) "Credit details" else "Statements", color = fg, fontSize = 13.sp, maxLines = 1)
+                        Text(
+                            if (credit) "Credit details" else "Statements", color = fg, fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
