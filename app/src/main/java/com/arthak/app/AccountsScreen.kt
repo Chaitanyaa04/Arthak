@@ -18,7 +18,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -109,7 +111,7 @@ fun Sparkline(v: List<Double>, modifier: Modifier, color: Color) {
 }
 
 /** Every account card and the add tile share one height, so a credit card never jumps taller. */
-private val ACCOUNT_CARD_HEIGHT = 236.dp
+private val ACCOUNT_CARD_HEIGHT = 208.dp
 
 @Composable
 fun AccountCard(
@@ -127,6 +129,7 @@ fun AccountCard(
     val bottom = if (dark) lerp(base, Color.Black, 0.5f) else lerp(base, Color.White, 0.95f)
     val shape = RoundedCornerShape(22.dp)
     val billed = bill != null && bill.hasCycle
+    val graphColor = if (dark) Color.White.copy(alpha = 0.75f) else lerp(base, Color.Black, 0.38f)
     Box(
         Modifier.fillMaxWidth().height(ACCOUNT_CARD_HEIGHT).clip(shape)
             .background(Brush.linearGradient(listOf(top, bottom)))
@@ -134,7 +137,7 @@ fun AccountCard(
                 if (dark) Modifier
                 else Modifier.border(1.dp, lerp(base, Color.Black, 0.16f).copy(alpha = 0.26f), shape)
             )
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
             // Name owns the row; the type sits underneath so long names can still ellipsize.
@@ -165,23 +168,39 @@ fun AccountCard(
             }
             if (billed && bill != null) {
                 CardBillBody(
-                    bill, base, fg, fgMuted, hide, onPay, onStatement,
+                    bill, base, fg, fgMuted, hide, series, graphColor, onPay, onStatement,
                     Modifier.fillMaxWidth().weight(1f)
                 )
             } else {
-                // Every non-credit account uses the same balance + sparkline layout.
+                // Every account gets the balance + sparkline treatment, including cards.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    val isCard = a.type == "CARD"
+                    val owedCard = isCard && balance < -0.004
+                    val cardCredit = isCard && balance > 0.004
                     Column(Modifier.weight(1f)) {
-                        val owedCard = a.type == "CARD" && balance < -0.004
                         Text(
-                            if (owedCard) "YOU OWE" else "BALANCE", color = fgMuted, fontSize = 11.sp,
+                            when {
+                                owedCard -> "YOU OWE"
+                                cardCredit -> "CARD CREDIT"
+                                else -> "BALANCE"
+                            }, color = fgMuted, fontSize = 11.sp,
                             lineHeight = 12.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(2.dp))
-                        val txt = when { hide -> "••••••"; owedCard -> inrS(balance); else -> balanceText(balance, parens) }
+                        val txt = when {
+                            hide -> "••••••"
+                            owedCard -> inrS(balance)
+                            cardCredit -> inrS(balance)
+                            else -> balanceText(balance, parens)
+                        }
                         Text(
-                            txt, color = if (owedCard) L.red else fg,
+                            txt, color = when {
+                                hide -> fg
+                                owedCard -> L.red
+                                cardCredit -> L.green
+                                else -> fg
+                            },
                             style = TextStyle(
                                 fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.Light,
                                 fontFeatureSettings = "tnum"
@@ -189,25 +208,27 @@ fun AccountCard(
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (a.type == "CARD") {
-                        // A card without a saved cycle still gets a quiet way in instead of a
-                        // sparkline that hides the fact that statements exist.
-                        Box(
-                            Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(13.dp))
-                                .border(1.dp, if (dark) Color.White.copy(alpha = 0.24f) else L.border, RoundedCornerShape(13.dp))
-                                .tactile { onEdit?.invoke() }
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "Set billing cycle", color = fg, fontSize = 12.5.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    if (isCard) {
+                        // A card without a saved cycle keeps a compact way in beside its graph.
+                        Column(horizontalAlignment = Alignment.End) {
+                            Sparkline(series, Modifier.width(84.dp).height(28.dp), graphColor)
+                            Spacer(Modifier.height(3.dp))
+                            Box(
+                                Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(11.dp))
+                                    .border(1.dp, if (dark) Color.White.copy(alpha = 0.24f) else L.border, RoundedCornerShape(11.dp))
+                                    .tactile { onEdit?.invoke() }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "Set billing cycle", color = fg, fontSize = 11.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     } else {
                         Sparkline(
-                            series, Modifier.width(96.dp).height(46.dp),
-                            if (dark) Color.White.copy(alpha = 0.75f) else lerp(base, Color.Black, 0.38f)
+                            series, Modifier.width(92.dp).height(42.dp), graphColor
                         )
                     }
                 }
@@ -224,6 +245,7 @@ fun AccountCard(
 @Composable
 private fun CardBillBody(
     bill: CardCycleMath.Bill, base: Color, fg: Color, muted: Color, hide: Boolean,
+    series: List<Double>, graphColor: Color,
     onPay: (() -> Unit)?, onStatement: (() -> Unit)?, modifier: Modifier = Modifier
 ) {
     val credit = bill.outstanding < -0.004
@@ -234,107 +256,113 @@ private fun CardBillBody(
     val due = bill.nextDue
     val days = if (due != null) bill.dueInDays else null
     val dueSoon = days != null && days <= 3
+    val urgent = dueSoon
     val dueColor = when {
         days != null && days < 0 -> L.red
         dueSoon -> L.warn
         else -> muted
     }
     Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
-        Column {
-            Text(
-                "CURRENT BALANCE", color = muted, fontSize = 11.sp, lineHeight = 12.sp,
-                letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(1.dp))
-            Text(
-                when {
-                    hide -> "••••••"
-                    currentCredit -> "Credit ${inrS(-bill.currentBalance)}"
-                    else -> inrS(bill.currentBalance)
-                },
-                color = when { hide -> fg; currentCredit -> L.green; else -> fg },
-                style = TextStyle(
-                    fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.Light,
-                    fontFeatureSettings = "tnum"
-                ),
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(1.dp))
-            Text(
-                when {
-                    hide -> "Total ••••"
-                    credit -> "Credit ${inrS(bill.credit)}"
-                    else -> "Outstanding ${inrS(bill.outstanding)}"
-                },
-                color = muted, fontSize = 11.sp, lineHeight = 12.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "CURRENT BALANCE", color = muted, fontSize = 11.sp, lineHeight = 12.sp,
+                    letterSpacing = 1.1.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    when {
+                        hide -> "••••••"
+                        currentCredit -> "Credit ${inrS(-bill.currentBalance)}"
+                        else -> inrS(bill.currentBalance)
+                    },
+                    color = when { hide -> fg; currentCredit -> L.green; else -> fg },
+                    style = TextStyle(
+                        fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.Light,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            // Same right-side sparkline slot as every other account card; the total owed or
+            // credit sits directly under it instead of wrapping onto a third text line.
+            Column(horizontalAlignment = Alignment.End) {
+                Sparkline(series, Modifier.width(76.dp).height(26.dp), graphColor)
+                Spacer(Modifier.height(5.dp))
+                Text(
+                    if (credit) "CREDIT" else "OUTSTANDING", color = muted,
+                    fontSize = 9.sp, lineHeight = 10.sp, letterSpacing = 0.9.sp,
+                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    when {
+                        hide -> "••••"
+                        credit -> inrS(bill.credit)
+                        owed -> inrS(bill.outstanding)
+                        else -> inrS(0.0)
+                    },
+                    color = if (credit && !hide) L.green else fg,
+                    fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (showSettlement) {
-                // A due-soon warning opens the Transfer sheet; otherwise the line opens
-                // the statement history.
-                val lineClick = if (dueSoon) onPay ?: onStatement else onStatement
-                Row(
+                // The line opens statement history; the action row owns payment so an urgent
+                // bill has one clear red "Pay bill" button instead of two competing prompts.
+                val lineClick = onStatement ?: onPay
+                Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                         .then(if (lineClick != null) Modifier.clickable(onClick = lineClick) else Modifier)
-                        .padding(vertical = 1.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(vertical = 1.dp)
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Settlement · ${if (hide) "••••" else inrS(settlement)}",
-                            color = fg, fontSize = 12.5.sp, lineHeight = 15.sp,
-                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        val line = if (due != null && due.dueDate != null) buildString {
-                            append(due.label)
-                            append(" · due ").append(dayShort(due.dueDate))
-                            append(" · ").append(dueInShort(days))
-                        } else bill.previous?.let {
-                            "${it.label} · ${statementStatus(it)}"
-                        } ?: "Opening balance"
-                        Text(
-                            line, color = dueColor, fontSize = 10.5.sp, lineHeight = 12.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (dueSoon && onPay != null) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            Modifier.heightIn(min = 34.dp).clip(RoundedCornerShape(10.dp))
-                                .border(1.dp, dueColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                                .tactile(onPay).padding(horizontal = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "Pay", color = dueColor, fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    Text(
+                        "Settlement · ${if (hide) "••••" else inrS(settlement)}",
+                        color = fg, fontSize = 12.5.sp, lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    val line = if (due != null && due.dueDate != null) buildString {
+                        append(due.label)
+                        append(" · due ").append(dayShort(due.dueDate))
+                        append(" · ").append(dueInShort(days))
+                    } else bill.previous?.let {
+                        "${it.label} · ${statementStatus(it)}"
+                    } ?: "Opening balance"
+                    Text(
+                        line, color = dueColor, fontSize = 10.5.sp, lineHeight = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                Modifier.fillMaxWidth().heightIn(min = 42.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (owed && onPay != null) {
                     Box(
-                        Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
-                            .background(fg).tactile(onPay),
+                        Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(12.dp))
+                            .background(if (urgent) L.red else fg).tactile(onPay),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "Pay bill", color = if (L.dark) base else L.surface, fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            "Pay bill",
+                            color = when {
+                                urgent -> Color.White
+                                L.dark -> base
+                                else -> L.surface
+                            },
+                            fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
                 if (onStatement != null) {
                     Box(
-                        Modifier.weight(if (owed && onPay != null) 0.8f else 1f).heightIn(min = 44.dp)
+                        Modifier.weight(if (owed && onPay != null) 0.8f else 1f).heightIn(min = 42.dp)
                             .clip(RoundedCornerShape(12.dp)).border(1.dp, fg.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
                             .tactile(onStatement),
                         contentAlignment = Alignment.Center
@@ -395,6 +423,8 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     val trips by vm.trips.collectAsState()
     val tripNames = remember(trips) { trips.associate { it.id to it.name } }
     val oldAdjustments by vm.oldAdjustmentIds.collectAsState()
+    val cardRepairs by vm.cardRepairCandidates.collectAsState()
+    var reviewRepairs by remember { mutableStateOf(false) }
     val order by vm.prefs.accountOrder.collectAsState()
     val bills by vm.cardBills.collectAsState()
     val cycles by vm.cardCycles.collectAsState()
@@ -458,6 +488,19 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     LazyColumn(modifier.fillMaxSize()) {
         item {
             Column(Modifier.padding(24.dp, 12.dp, 24.dp, 18.dp)) {
+                if (cardRepairs.isNotEmpty()) {
+                    Surface(color = L.surface, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, L.border)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Card credit sign check", color = L.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("${cardRepairs.size} earlier card reconcile${if (cardRepairs.size == 1) "" else "s"} may have turned a credit into an amount owed because of the old balance form. Review before changing anything.", color = L.muted, fontSize = 12.sp, lineHeight = 17.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MonoButton("Review", { reviewRepairs = true }, Modifier.weight(1f))
+                                MonoButton("Not now", { vm.dismissCardRepairs() }, Modifier.weight(1f), filled = false)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
                 if (oldAdjustments.isNotEmpty()) {
                     Surface(color = L.surface, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, L.border)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -613,6 +656,16 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
         item { Spacer(Modifier.height(110.dp)) }
     }
 
+    if (reviewRepairs && cardRepairs.isNotEmpty()) {
+        CardRepairSheet(
+            cardRepairs,
+            onRepair = { ids ->
+                reviewRepairs = false
+                vm.repairCardSigns(ids) { msg -> onMsg(msg) }
+            },
+            onDismiss = { reviewRepairs = false }
+        )
+    }
     if (adding) AccountDialog(null, { adding = false }, { saved, _, cycle -> vm.saveAccount(saved, cycle); adding = false }, {})
     editing?.let { a ->
         AccountDialog(
@@ -823,7 +876,91 @@ fun ConfirmDeleteAccountDialog(account: Account, onConfirm: () -> Unit, onDismis
     }
 }
 
-/** Card owed amounts are entered as positive owed values; other accounts allow a leading minus. */
+/**
+ * Reviewable repair for earlier card reconciles that the old form flipped from credit to owed.
+ * Nothing is changed until the user confirms the selected audit rows; the original adjustment
+ * and audit rows stay in place and receive a clearly labelled compensating entry instead.
+ */
+@Composable
+private fun CardRepairSheet(
+    candidates: List<CardSignRepair.Candidate>,
+    onRepair: (Set<Long>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selected by remember(candidates) { mutableStateOf(candidates.map { it.historyId }.toSet()) }
+    val chosen = candidates.filter { it.historyId in selected }
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.74f) {
+        SheetHeader(
+            "Card credit sign check",
+            "Review earlier card reconciles before repairing",
+            onDismiss
+        )
+        SheetSection(
+            "Earlier card reconciles",
+            "Uncheck any move from credit to owed that you made on purpose."
+        ) {
+            candidates.forEach { c ->
+                val on = c.historyId in selected
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .tactile { selected = if (on) selected - c.historyId else selected + c.historyId }
+                        .padding(vertical = 5.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        if (on) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = if (on) "Selected" else "Not selected",
+                        tint = if (on) L.text else L.muted,
+                        modifier = Modifier.padding(top = 1.dp).size(20.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            c.accountName, color = L.text, fontSize = 14.sp, lineHeight = 18.sp,
+                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${dayShort(c.changedAt)} · was ${inrS(c.from)} credit, recorded as ${inrS(-c.to)} owed",
+                            color = L.muted, fontSize = 12.sp, lineHeight = 16.sp
+                        )
+                        Text(
+                            "Repair restores ${inrS(-c.to)} credit (+${inrS(c.delta)} to the ledger).",
+                            color = L.muted, fontSize = 11.5.sp, lineHeight = 15.sp
+                        )
+                    }
+                }
+            }
+        }
+        SheetSection("Safety", "Nothing is overwritten or deleted.") {
+            Text(
+                "Repairing appends a new Adjustment row for each selected audit entry and a repair entry to Change history. Original rows, backups and pending payment prompts stay untouched. A private safety snapshot is saved first.",
+                color = L.muted, fontSize = 12.sp, lineHeight = 18.sp
+            )
+            Text(
+                "Only reconciles whose audit row moved a card from credit to owed are listed. If an opening balance was flipped by the old edit dialog, correct it in Edit account; opening balances have no audit row.",
+                color = L.muted, fontSize = 12.sp, lineHeight = 18.sp
+            )
+        }
+        MonoButton(
+            if (chosen.isEmpty()) "Select a reconcile to repair"
+            else "Repair ${chosen.size} selected",
+            { onRepair(chosen.map { it.historyId }.toSet()) },
+            Modifier.fillMaxWidth(), enabled = chosen.isNotEmpty()
+        )
+        MonoButton("Cancel", onDismiss, Modifier.fillMaxWidth(), filled = false)
+    }
+}
+
+/**
+ * Card balances are stored as ledger balances: an amount owed is negative and a card credit is
+ * positive. The card form shows the same convention to the user (positive = owed,
+ * negative = credit), so displaying and saving only flips the sign.
+ */
+private fun displayAmountFor(t: String, balance: Double) =
+    if (t == "CARD") CardSignRepair.displayCardAmount(balance) else balance
+private fun storedAmountFor(t: String, input: Double) =
+    if (t == "CARD") CardSignRepair.storedCardAmount(input) else input
+
 private fun cleanSignedAmount(s: String): String {
     val negative = s.trimStart().startsWith("-")
     val body = cleanAmount(s)
@@ -853,8 +990,6 @@ fun AccountDialog(
     }
     var notifyOn by remember { mutableStateOf(cycle?.notifyEnabled ?: false) }
     var notifyDays by remember { mutableStateOf((cycle?.notifyDaysBefore ?: 3).toString()) }
-    fun displayAmountFor(t: String, balance: Double) = if (t == "CARD") abs(balance) else balance
-    fun storedAmountFor(t: String, input: Double) = if (t == "CARD") -abs(input) else input
     var openingText by remember {
         mutableStateOf(account?.let { fmtAmt(displayAmountFor(it.type, it.openingBalance)) } ?: "")
     }
@@ -872,11 +1007,11 @@ fun AccountDialog(
     val balanceGap = if (reconcile) actualTarget?.let { round2(it - currentBalance) } else null
     val canAdjust = balanceGap != null && abs(balanceGap) >= 0.005
     val openLabel = if (type == "CARD") "Amount owed (₹)" else "Opening balance (₹)"
-    val currentLabel = if (type == "CARD") "Amount you owe now (₹)" else "Actual balance (₹)"
+    val currentLabel = if (type == "CARD") "Amount owed now (₹)" else "Actual balance (₹)"
     val typeHint = when (type) {
         "BANK" -> "Savings or current account. A negative balance is allowed."
         "CASH" -> "Money you carry. No special rules."
-        "CARD" -> "Enter what you owe. Card owed amounts show in red."
+        "CARD" -> "Enter what you owe as a positive amount; a negative amount means the card is in credit. Owed amounts show in red."
         "WALLET", "UPI" -> "UPI apps and prepaid wallets behave the same: a plain balance."
         else -> "Your own label. It stays inside your backup."
     }
@@ -927,9 +1062,15 @@ fun AccountDialog(
                 CapInfo("Current balance", "Save or Save balance; the difference is recorded as a separate balance adjustment.", color = L.text)
                 Field(currentLabel, actualText, { actualText = cleanSignedAmount(it) }, kb = KeyboardType.Decimal)
                 Num(
-                    if (canAdjust && balanceGap != null)
-                        "Will record ${if (balanceGap > 0) "an increase" else "a decrease"} of ${inr(abs(balanceGap))} as Adjustment."
-                    else "No change yet.",
+                    if (canAdjust && balanceGap != null) {
+                        val gap = inr(abs(balanceGap))
+                        if (type == "CARD") {
+                            if (balanceGap > 0) "Will reduce the amount owed by $gap (recorded as Adjustment)."
+                            else "Will increase the amount owed by $gap (recorded as Adjustment)."
+                        } else {
+                            "Will record ${if (balanceGap > 0) "an increase" else "a decrease"} of $gap as Adjustment."
+                        }
+                    } else "No change yet.",
                     size = 12.sp, color = L.muted
                 )
                 MonoButton("Save balance", {

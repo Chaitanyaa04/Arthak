@@ -37,7 +37,7 @@ class MonthlyBudgetTest {
     }
 
     @Test
-    fun `allocations above the monthly budget save and show the calm over-plan card`() {
+    fun `spending caps above the monthly budget save and show the calm over-plan card`() {
         assertFalse(monthSplit(10_000.0, 4_000.0, 6_000.0).over)
         val over = monthSplit(10_000.0, 4_000.0, 6_001.0)
         assertTrue(over.over)
@@ -100,6 +100,113 @@ class MonthlyBudgetTest {
         assertEquals(CommitmentStatus.PARTLY_SETTLED, commitmentStatus(2_000.0, 800.0))
         assertEquals(CommitmentStatus.SETTLED, commitmentStatus(2_000.0, 2_000.0))
         assertEquals(CommitmentStatus.SETTLED, commitmentStatus(2_000.0, 2_500.0))
+    }
+
+    @Test
+    fun `settling below the ceiling frees the unused part for that month only`() {
+        val heads = listOf(head("Rent", BudgetRole.COMMITTED, 4_000.0), head("Fun"))
+        val budget = monthlyBudget(
+            month = "2026-12", budget = 10_000.0, heads = heads,
+            commitments = mapOf("Rent" to MonthCommitment(1, "Rent", "2026-12", 3_200.0, 5)),
+            spentByHead = mapOf("Rent" to 3_200.0),
+            settledByHead = mapOf("Rent" to 3_200.0),
+            today = LocalDate.of(2026, 12, 16)
+        )
+        val row = budget.committedRows.single()
+        assertEquals(CommitmentStatus.SETTLED, row.status)
+        assertEquals(3_200.0, row.paid, 0.001)
+        assertEquals(3_200.0, row.head.amount, 0.001)
+        assertEquals(4_000.0, row.ceiling, 0.001)
+        assertEquals(800.0, row.released, 0.001)
+        assertEquals(0.0, row.overage, 0.001)
+        assertEquals(0.0, row.unpaid, 0.001)
+        assertTrue(row.settledBelowCeiling)
+        assertTrue(row.canReopen)
+        assertEquals(3_200.0, budget.committedTotal, 0.001)
+        assertEquals(6_800.0, budget.openPool, 0.001)
+        assertEquals("Settled · ₹800 unused → Flexible balance", billStatusLine(row))
+    }
+
+    @Test
+    fun `settling above the ceiling counts the full paid and covers extra from flexible balance`() {
+        val heads = listOf(head("Rent", BudgetRole.COMMITTED, 4_000.0), head("Fun"))
+        val budget = monthlyBudget(
+            month = "2026-12", budget = 10_000.0, heads = heads,
+            commitments = mapOf("Rent" to MonthCommitment(1, "Rent", "2026-12", 4_000.0, 5)),
+            spentByHead = mapOf("Rent" to 4_200.0),
+            settledByHead = mapOf("Rent" to 4_200.0),
+            today = LocalDate.of(2026, 12, 16)
+        )
+        val row = budget.committedRows.single()
+        assertEquals(CommitmentStatus.SETTLED, row.status)
+        assertEquals(4_200.0, row.head.amount, 0.001)
+        assertEquals(4_000.0, row.ceiling, 0.001)
+        assertEquals(0.0, row.released, 0.001)
+        assertEquals(200.0, row.overage, 0.001)
+        assertEquals(0.0, row.unpaid, 0.001)
+        assertFalse(row.canReopen)
+        assertEquals(4_200.0, budget.committedTotal, 0.001)
+        assertEquals(5_800.0, budget.openPool, 0.001)
+        assertEquals("Settled · ₹200 over, covered by Flexible balance", billStatusLine(row))
+    }
+
+    @Test
+    fun `settling exactly at the ceiling frees nothing`() {
+        val heads = listOf(head("Rent", BudgetRole.COMMITTED, 4_000.0))
+        val budget = monthlyBudget(
+            month = "2026-12", budget = 10_000.0, heads = heads,
+            commitments = mapOf("Rent" to MonthCommitment(1, "Rent", "2026-12", 4_000.0, 5)),
+            spentByHead = mapOf("Rent" to 4_000.0),
+            settledByHead = mapOf("Rent" to 4_000.0),
+            today = LocalDate.of(2026, 12, 16)
+        )
+        val row = budget.committedRows.single()
+        assertEquals(CommitmentStatus.SETTLED, row.status)
+        assertEquals(4_000.0, row.head.amount, 0.001)
+        assertEquals(0.0, row.released, 0.001)
+        assertEquals(0.0, row.overage, 0.001)
+        assertFalse(row.canReopen)
+        assertEquals("Settled", billStatusLine(row))
+    }
+
+    @Test
+    fun `partial payment reserves the full standing ceiling`() {
+        val heads = listOf(head("Rent", BudgetRole.COMMITTED, 4_000.0))
+        val budget = monthlyBudget(
+            month = "2026-12", budget = 10_000.0, heads = heads,
+            commitments = mapOf("Rent" to MonthCommitment(1, "Rent", "2026-12", 4_000.0, 5)),
+            spentByHead = mapOf("Rent" to 1_500.0),
+            settledByHead = mapOf("Rent" to 1_500.0),
+            today = LocalDate.of(2026, 12, 16)
+        )
+        val row = budget.committedRows.single()
+        assertEquals(CommitmentStatus.PARTLY_SETTLED, row.status)
+        assertEquals(4_000.0, row.head.amount, 0.001)
+        assertEquals(2_500.0, row.unpaid, 0.001)
+        assertEquals(0.0, row.released, 0.001)
+        assertEquals(4_000.0, budget.committedTotal, 0.001)
+        assertEquals(6_000.0, budget.openPool, 0.001)
+        assertFalse(row.canReopen)
+    }
+
+    @Test
+    fun `refund on a settled-below month reserves the ceiling again until settled`() {
+        val heads = listOf(head("Rent", BudgetRole.COMMITTED, 4_000.0))
+        val budget = monthlyBudget(
+            month = "2026-12", budget = 10_000.0, heads = heads,
+            commitments = mapOf("Rent" to MonthCommitment(1, "Rent", "2026-12", 3_200.0, 5)),
+            spentByHead = mapOf("Rent" to 2_500.0),
+            settledByHead = mapOf("Rent" to 2_500.0),
+            today = LocalDate.of(2026, 12, 16)
+        )
+        val row = budget.committedRows.single()
+        assertEquals(CommitmentStatus.PARTLY_SETTLED, row.status)
+        assertEquals(4_000.0, row.head.amount, 0.001)
+        assertEquals(1_500.0, row.unpaid, 0.001)
+        assertEquals(0.0, row.released, 0.001)
+        assertEquals(4_000.0, budget.committedTotal, 0.001)
+        assertEquals(6_000.0, budget.openPool, 0.001)
+        assertTrue(row.canReopen)
     }
 
     @Test

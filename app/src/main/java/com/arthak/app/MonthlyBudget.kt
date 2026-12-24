@@ -59,11 +59,22 @@ data class HeadMonth(
     /** Expenses that settle this month's commitment, net of refunds. */
     val paid: Double = 0.0,
     val status: CommitmentStatus = CommitmentStatus.PENDING,
-    val unpaid: Double = 0.0
+    val unpaid: Double = 0.0,
+    /** Standing ceiling for a bill head (its monthly maximum); 0 for non-bill rows. */
+    val ceiling: Double = 0.0,
+    /** Unused part of the ceiling returned to Flexible balance once this month's bill settled. */
+    val released: Double = 0.0,
+    /** Amount paid above the ceiling, covered from Flexible balance once this month's bill settled. */
+    val overage: Double = 0.0
 ) {
     val cap: Double get() = head.amount
     val over: Boolean get() = head.role == BudgetRole.PLANNED && cap > 0.0 && spent > cap
     val fraction: Double get() = if (cap > 0.0) (spent / cap).coerceAtLeast(0.0) else 0.0
+    /** A settled bill month that paid below its standing ceiling, so part of the ceiling was freed. */
+    val settledBelowCeiling: Boolean get() = status == CommitmentStatus.SETTLED && released > 0.004
+    /** True when this month was explicitly settled below its ceiling and can be put back to pending. */
+    val canReopen: Boolean
+        get() = commitment != null && ceiling > 0.004 && commitment.amount < ceiling - 0.004
 }
 
 data class MonthlyBudget(
@@ -116,11 +127,36 @@ fun monthlyBudget(
 
     val committedRows = committedHeads.map { head ->
         val c = commitments[head.name]
-        val amount = c?.amount ?: head.amount
+        val ceiling = round2(head.amount)
+        // Each month's row starts at the standing ceiling. Settling full & final below it lowers
+        // only that month's row to the actual paid amount, so the unused part returns to Flexible
+        // balance while the standing ceiling stays put for next month.
+        val scheduled = round2(c?.amount ?: ceiling)
         val paid = settledByHead[head.name] ?: 0.0
+        val baseStatus = commitmentStatus(scheduled, paid)
+        val lowered = scheduled < ceiling - 0.004
+        val status: CommitmentStatus
+        val effective: Double
+        if (baseStatus == CommitmentStatus.SETTLED) {
+            status = CommitmentStatus.SETTLED
+            // A settled month counts what was actually paid: anything above the ceiling is
+            // covered from Flexible balance, anything below frees the rest of the ceiling.
+            effective = max(scheduled, paid)
+        } else if (lowered) {
+            // A month settled below its ceiling that later fell back (for example after a
+            // refund) reserves the full ceiling again until it is settled once more.
+            status = commitmentStatus(ceiling, paid)
+            effective = ceiling
+        } else {
+            status = baseStatus
+            effective = scheduled
+        }
+        val released = if (status == CommitmentStatus.SETTLED) max(0.0, ceiling - paid) else 0.0
+        val overage = if (status == CommitmentStatus.SETTLED) max(0.0, paid - ceiling) else 0.0
         HeadMonth(
-            head = head.copy(amount = amount), spent = paid, commitment = c, paid = paid,
-            status = commitmentStatus(amount, paid), unpaid = max(0.0, amount - paid)
+            head = head.copy(amount = round2(effective)), spent = paid, commitment = c, paid = paid,
+            status = status, unpaid = if (status == CommitmentStatus.SETTLED) 0.0 else max(0.0, effective - paid),
+            ceiling = ceiling, released = round2(released), overage = round2(overage)
         )
     }.sortedWith(compareBy<HeadMonth> { it.status == CommitmentStatus.SETTLED }
         .thenBy { if (it.head.dueDay in 1..31) it.head.dueDay else 32 }
@@ -179,9 +215,9 @@ fun roundUpTo500(v: Double): Double = if (v <= 0.0) 0.0 else ceil(v / 500.0) * 5
 fun roundUpTo100(v: Double): Double = if (v <= 0.0) 0.0 else ceil(v / 100.0) * 100.0
 
 /**
- * The save rule for the monthly budget: only the number itself is validated. Bills and Limits
- * may already add up to more than this; the Budget screen shows that calmly and never blocks.
- * Returns null when the budget is cleared (zero).
+ * The save rule for the monthly budget: only the number itself is validated. Bills & dues and
+ * Spending caps may already add up to more than this; the Budget screen shows that calmly and
+ * never blocks. Returns null when the budget is cleared (zero).
  */
 fun cleanOverallBudget(amount: Double): Double? {
     require(amount.isFinite() && amount >= 0.0) { "Enter a valid budget." }
@@ -189,8 +225,8 @@ fun cleanOverallBudget(amount: Double): Double? {
     return if (clean <= 0.0) null else clean
 }
 
-// Budgets never block saving on Bills + Limits above B. monthSplit() reports that calmly
-// as an over-budget bar and a recovery card instead.
+// Budgets never block saving on Bills & dues + Spending caps above B. monthSplit() reports that
+// calmly as an over-budget bar and a recovery card instead.
 
 /** A commitment is due on [dueDay]; remind [daysBefore] days ahead. */
 fun dueSoon(dueDay: Int, today: LocalDate, daysBefore: Int = 2): Boolean {
@@ -245,7 +281,7 @@ fun budgetSpentByHead(
         .mapValues { row -> row.value.sumOf { signedSpend(it) } }
 }
 
-/** Only entries that still settle their commitment; "Not this commitment" rows are left out. */
+/** Hidden correction: "Not part of this bill" rows are left out, so only real payments settle. */
 fun budgetSettledByHead(
     txns: List<Txn>, from: Long, to: Long, heads: List<MonthHead>
 ): Map<String, Double> {

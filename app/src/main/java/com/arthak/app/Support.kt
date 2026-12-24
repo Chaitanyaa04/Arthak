@@ -224,6 +224,8 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
     val budgetReviewed = MutableStateFlow(sp.getBoolean("budgetrev", false))
     /** "2026-12|Food|80" thresholds already shown, so an inline nudge never repeats. */
     val budgetNudges = MutableStateFlow(loadEncodedSet("budgetnudge"))
+    /** Card sign-repair audit rows the user chose to leave alone. */
+    val cardRepairDismissed = MutableStateFlow(loadEncodedSet("cardrepairdismiss"))
     /** Month whose Open-head warning was dismissed. */
     val openWarningMonth = MutableStateFlow(sp.getString("openwarn", "") ?: "")
     val parenNegatives = MutableStateFlow(sp.getBoolean("negparen", false))   // (₹…) instead of −₹…
@@ -561,6 +563,12 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
     fun markBudgetReviewed() {
         budgetReviewed.value = true
         sp.edit().putBoolean("budgetrev", true).apply()
+    }
+    fun dismissCardRepairs(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        val next = cardRepairDismissed.value + ids.map { it.toString() }
+        cardRepairDismissed.value = next
+        sp.edit().putString("cardrepairdismiss", next.joinToString(";") { encodePrefToken(it) }).apply()
     }
     fun markBudgetNudge(key: String) {
         val next = budgetNudges.value + key

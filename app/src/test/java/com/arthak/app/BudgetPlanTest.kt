@@ -192,7 +192,7 @@ class BudgetPlanTest {
         assertFalse(normal.over)
         assertNull(normal.warningText)
         assertNull(normal.raiseLabel)
-        assertEquals(listOf("Bills", "Limits", "Everything else"), normal.lines.map { it.label })
+        assertEquals(listOf("Bills & dues", "Spending caps", "Flexible balance"), normal.lines.map { it.label })
         assertEquals(listOf("₹8,000", "₹5,500", "₹16,500"), normal.lines.map { it.amountText })
         approx(8_000f / 30_000f, normal.fraction(SplitPart.BILLS))
         approx(5_500f / 30_000f, normal.fraction(SplitPart.LIMITS))
@@ -210,7 +210,7 @@ class BudgetPlanTest {
         assertEquals("You've planned ₹1,500 more than your budget.", over.warningText)
         assertEquals(13_500.0, over.raiseToRupees)
         assertEquals("Raise budget to ₹13,500", over.raiseLabel)
-        assertEquals("Lower a limit", BudgetCopy.LOWER_A_LIMIT)
+        assertEquals("Lower a cap", BudgetCopy.LOWER_A_LIMIT)
 
         // Saving a budget below Bills + Limits is accepted; the card reports the over-plan instead.
         assertEquals(12_000.0, cleanOverallBudget(12_000.0))
@@ -244,12 +244,18 @@ class BudgetPlanTest {
     }
 
     @Test
-    fun roleNamesUseBillsLimitsAndEverythingElse() {
-        assertEquals("Bills", roleDisplayName(BudgetRole.COMMITTED))
-        assertEquals("Limits", roleDisplayName(BudgetRole.PLANNED))
-        assertEquals("Everything else", roleDisplayName(BudgetRole.OPEN))
-        assertEquals("Bill: I pay this exact amount (rent, EMI)", BudgetCopy.BILL_CHOICE)
-        assertEquals("Limit: I want to stay under this (food, travel)", BudgetCopy.LIMIT_CHOICE)
+    fun roleNamesUseBillsDuesSpendingCapsAndFlexibleBalance() {
+        assertEquals("Bills & dues", roleDisplayName(BudgetRole.COMMITTED))
+        assertEquals("Spending caps", roleDisplayName(BudgetRole.PLANNED))
+        assertEquals("Flexible balance", roleDisplayName(BudgetRole.OPEN))
+        assertEquals(
+            "Bill & due: a regular payment, exact or up to a ceiling (rent, EMI)",
+            BudgetCopy.BILL_CHOICE
+        )
+        assertEquals(
+            "Spending cap: I want to stay under this (food, travel)",
+            BudgetCopy.LIMIT_CHOICE
+        )
     }
 
     @Test
@@ -259,23 +265,30 @@ class BudgetPlanTest {
             assertFalse(all.contains(banned), "Budget copy still contains '$banned'")
         }
         listOf(
-            "Bills", "Limits", "Everything else",
-            "Bill: I pay this exact amount (rent, EMI)",
-            "Limit: I want to stay under this (food, travel)",
+            "Bills & dues", "Spending caps", "Flexible balance",
+            "Bill & due: a regular payment, exact or up to a ceiling (rent, EMI)",
+            "Spending cap: I want to stay under this (food, travel)",
             "Count in Safe today",
             "Turn on for heads you spend on most days. Turn off for things you buy now and then.",
             "You've planned ",
             " more than your budget.",
             "Raise budget to ",
-            "Lower a limit",
+            "Lower a cap",
             "Heads in Safe today",
             "Not counted",
             "Tap to include or turn off a head. Touch and hold for a daily target.",
             "Set a daily amount for this head. It can only lower this head's share of Safe today, never raise it.",
             "It stays for later months until you clear it.",
             "A daily target can only lower a head's share of Safe today, never raise it. It stays for later months until you clear it.",
-            "Only Limit heads turned on for Safe today are included. Bills, Everything else and excluded heads never count.",
-            "See Safe today under Budgets → Day"
+            "Only Spending caps turned on for Safe today are included. Bills & dues, Flexible balance and excluded heads never count.",
+            "See Safe today under Budgets → Day",
+            "Full & final", "Mark settled", "Reopen",
+            " unused → Flexible balance", " over, covered by Flexible balance",
+            "Log the payment as an expense in this head, then mark it full & final here.",
+            "The bill ceiling stays for next month.",
+            "Reopen to reserve the full ceiling again.",
+            "Enter at least what is already logged, or edit those entries first.",
+            "Open Budgets → Day to turn spending caps on or off."
         ).forEach { required ->
             assertTrue(
                 BudgetCopy.allStrings.any { it.contains(required) },

@@ -806,7 +806,7 @@ private fun CategoriesPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: (
         AppSheet(onDismiss = { deleting = null }, heightFraction = 0.48f) {
             SheetHeader("Delete “${c.name}”?", "Past entries stay untouched", { deleting = null })
             SheetSection("What happens", "Past transactions stay untouched.") {
-                Text("Its budget, daily cap and commitments are removed, along with its icon, order and hidden state.",
+                Text("Its budget, daily target and bill history are removed, along with its icon, order and hidden state.",
                     color = L.muted, fontSize = 13.sp, lineHeight = 18.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1334,8 +1334,18 @@ private fun historyLabel(h: ChangeHistory): String = when (h.entity) {
         "PERSON_DETACH" -> "Person link removed"
         else -> "Transaction changed"
     }
-    "ACCOUNT" -> if (h.action == "BALANCE_ADJUST") "Balance adjusted" else "Account archived"
-    "HEAD" -> if (h.action == "BUDGET") "Head budget changed" else "Head renamed"
+    "ACCOUNT" -> when (h.action) {
+        "BALANCE_ADJUST" -> "Balance adjusted"
+        CardSignRepair.ACTION_REPAIRED -> "Card balance sign repaired"
+        else -> "Account archived"
+    }
+    "HEAD" -> when (h.action) {
+        "BUDGET" -> "Head budget changed"
+        "DAILY_TARGET" -> "Daily target changed"
+        "SETTLE" -> "Bill marked settled"
+        "REOPEN" -> "Bill reopened"
+        else -> "Head renamed"
+    }
     "PERSON" -> when (h.action) { "CREATE" -> "Person added"; "DELETE" -> "Person removed"; else -> "Person edited" }
     "GROUP" -> if (h.action == "CREATE") "Occasion added" else "Occasion removed"
     "GROUP_DEBT" -> "Shared expense settled"
@@ -1357,6 +1367,8 @@ private fun historySummary(h: ChangeHistory): String {
     return when {
         h.entity == "ACCOUNT" && h.action == "BALANCE_ADJUST" ->
             "From ${money("from") ?: "?"} to ${money("to") ?: "?"}"
+        h.entity == "ACCOUNT" && h.action == CardSignRepair.ACTION_REPAIRED ->
+            "Corrected ${money("from") ?: "?"} to ${money("to") ?: "?"}"
         h.entity == "HEAD" && h.action == "RENAME" -> "From ${text("from") ?: "?"} to ${text("to") ?: "?"}"
         h.entity == "GROUP" -> listOfNotNull(name, amount?.let { "Total $it" }).joinToString(" · ")
         h.entity == "PERSON" -> name ?: ""

@@ -465,7 +465,7 @@ private fun EntryChoiceRow(label: String, value: String, modifier: Modifier = Mo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AccountPickerSheet(
+fun AccountPickerSheet(
     title: String, accounts: List<Account>, selectedId: Long,
     onPick: (Long) -> Unit, onDismiss: () -> Unit
 ) {
@@ -1141,7 +1141,7 @@ fun AddEditTransactionSheet(
             SwitchRow("Refund", isRefund) { isRefund = it }
             val budgetHead = heads.firstOrNull { it.kind == "EXPENSE" && it.name == category }
             if (budgetHead?.budgetRole == BudgetRole.COMMITTED && !budgetHead.budgetExcluded) {
-                SwitchRow("Not this commitment", commitmentOptOut) { commitmentOptOut = it }
+                SwitchRow("Not part of this bill", commitmentOptOut) { commitmentOptOut = it }
             }
         }
     }

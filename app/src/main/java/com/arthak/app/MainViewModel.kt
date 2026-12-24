@@ -217,6 +217,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 prefs.setDefaultHeadsSeededV6(true)
             }
             refreshOldAdjustments()
+            loadCardRepairs()
         }
     }
 
@@ -441,6 +442,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val oldAdjustmentIds = MutableStateFlow<List<Long>>(emptyList())
     fun refreshOldAdjustments() = viewModelScope.launch { oldAdjustmentIds.value = repo.oldSuspenseAdjustmentIds() }
     fun dismissOldAdjustments() { oldAdjustmentIds.value = emptyList() }
+    /** Earlier card credit-to-debt reconciles the user can review and repair with one tap. */
+    val cardRepairCandidates = MutableStateFlow<List<CardSignRepair.Candidate>>(emptyList())
+    private var allCardRepairs: List<CardSignRepair.Candidate> = emptyList()
+    private fun publishCardRepairs() {
+        val dismissed = prefs.cardRepairDismissed.value
+        cardRepairCandidates.value = allCardRepairs.filter { it.historyId.toString() !in dismissed }
+    }
+    private suspend fun loadCardRepairs() {
+        allCardRepairs = repo.cardSignRepairCandidates()
+        publishCardRepairs()
+    }
+    fun refreshCardRepairs() = viewModelScope.launch { loadCardRepairs() }
+    fun dismissCardRepairs() {
+        prefs.dismissCardRepairs(cardRepairCandidates.value.map { it.historyId }.toSet())
+        cardRepairCandidates.value = emptyList()
+    }
+    fun repairCardSigns(ids: Set<Long>, onResult: (String) -> Unit) = viewModelScope.launch {
+        val msg = runCatching {
+            val app = getApplication<Application>()
+            // Reviewable but still guarded: a private snapshot is written before any new rows.
+            if (!BackupManager.makeSafetyCopy(app)) {
+                throw IllegalStateException("Could not save a safety copy")
+            }
+            val n = if (ids.isEmpty()) 0 else repo.repairCardSigns(ids)
+            loadCardRepairs()
+            if (n > 0) syncCardDue()
+            if (n > 0) "Corrected $n card balance adjustment${if (n == 1) "" else "s"}"
+            else "Nothing to repair"
+        }.getOrElse { "Repair failed: ${it.message ?: "try again"}" }
+        onResult(msg)
+    }
     fun convertOldAdjustments(onResult: (Int) -> Unit = {}) = viewModelScope.launch {
         val ids = oldAdjustmentIds.value.toSet()
         val n = if (ids.isEmpty()) 0 else repo.convertOldSuspenseAdjustments(ids)
@@ -517,6 +549,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { repo.setHeadBudget(name, role, amount, dueDay, excluded) }
             .onSuccess { done() }
             .onFailure { fail(it.message ?: "Could not save this head.") }
+    }
+
+    /** Marks a bill full & final for [month], logging any unpaid difference as an expense. */
+    fun settleBill(
+        name: String, actualPaid: Double, accountId: Long, month: String = monthKey(),
+        done: () -> Unit = {}, fail: (String) -> Unit = {}
+    ) = viewModelScope.launch {
+        runCatching { repo.settleBill(name, actualPaid, accountId, month) }
+            .onSuccess { syncCardDue(); done() }
+            .onFailure { fail(it.message ?: "Could not settle this bill.") }
+    }
+
+    /** Reopens a bill settled below its ceiling, reserving the full ceiling again. */
+    fun reopenBill(
+        name: String, month: String = monthKey(), done: () -> Unit = {}, fail: (String) -> Unit = {}
+    ) = viewModelScope.launch {
+        runCatching { repo.reopenBill(name, month) }
+            .onSuccess { done() }
+            .onFailure { fail(it.message ?: "Could not reopen this bill.") }
     }
 
     fun setHeadExcluded(name: String, excluded: Boolean, fail: (String) -> Unit = {}) = viewModelScope.launch {
@@ -632,6 +683,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (r.isSuccess) {
             syncCardDue()
             refreshOldAdjustments()
+            refreshCardRepairs()
             cancelPrompts(repo.expirePrompts(PROMPT_TTL_MS))
         }
         done(r.fold(

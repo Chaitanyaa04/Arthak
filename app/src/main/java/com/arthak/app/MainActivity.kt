@@ -237,12 +237,12 @@ fun App(vm: MainViewModel, onAuth: () -> Unit, onConfirm: (String, () -> Unit) -
 
 @Composable
 private fun NavItem(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val tint by animateColorAsState(if (selected) L.text else L.muted, tween(180), label = "navTint")
-    val bg by animateColorAsState(
-        if (selected) L.accent.copy(alpha = 0.10f) else Color.Transparent, tween(180), label = "navBg"
+    // No tinted pill behind the current tab: the brighter icon and label carry the state.
+    val tint by animateColorAsState(
+        if (selected) L.text else L.muted.copy(alpha = 0.72f), tween(180), label = "navTint"
     )
     Column(
-        modifier.clip(RoundedCornerShape(16.dp)).background(bg)
+        modifier.clip(RoundedCornerShape(16.dp))
             .tactile(pressedScale = 0.95f, onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

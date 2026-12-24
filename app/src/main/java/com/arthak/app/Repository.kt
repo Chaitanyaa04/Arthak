@@ -6,6 +6,8 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import kotlin.math.floor
 
@@ -346,17 +348,60 @@ class Repository(private val db: AppDatabase) {
         val current = LedgerMath.balances(d.allTxns(), listOf(a))[accountId] ?: a.openingBalance
         val diff = round2(target - current)
         if (kotlin.math.abs(diff) < 0.005) return@withTransaction 0.0
+        val txnId = insertAdjustment(accountId, diff, "Balance adjustment", "Adjusted to current balance")
+        record("ACCOUNT", accountId, "BALANCE_ADJUST",
+            JSONObject().put("from", current).put("to", target).put("txn", txnId)
+                .put("sign", CardSignRepair.FIXED_SIGN).toString())
+        diff
+    }
+
+    /** Appends one excluded-from-budget Adjustment row; the caller owns the transaction. */
+    private suspend fun insertAdjustment(
+        accountId: Long, diff: Double, merchant: String, note: String
+    ): Long {
         val kind = if (diff > 0) "INCOME" else "EXPENSE"
         ensureAdjustmentHead(kind)
-        save(Txn(
-            type = kind, amount = kotlin.math.abs(diff), date = today(),
-            merchant = "Balance adjustment", note = "Adjusted to current balance",
+        return d.insert(Txn(
+            type = kind, amount = round2(kotlin.math.abs(diff)), date = today(),
+            merchant = merchant, note = note,
             category = "Adjustment", accountId = accountId, excludeFromBudget = true,
             createdAt = System.currentTimeMillis()
         ))
-        record("ACCOUNT", accountId, "BALANCE_ADJUST",
-            JSONObject().put("from", current).put("to", target).toString())
-        diff
+    }
+
+    /**
+     * Earlier card reconciles made while the form flipped a credit input to `-abs` left audit
+     * rows that can be identified without guessing. Opening balances have no audit row and are
+     * repaired by the fixed Edit account sheet instead.
+     */
+    suspend fun cardSignRepairCandidates(): List<CardSignRepair.Candidate> = db.withTransaction {
+        CardSignRepair.candidates(d.allChangeHistory(), d.allAccounts())
+    }
+
+    /**
+     * For each selected audit row, appends a compensating Adjustment and a BALANCE_REPAIR audit
+     * entry. Original rows, backups and pending prompts are never edited or removed.
+     */
+    suspend fun repairCardSigns(historyIds: Set<Long>): Int = db.withTransaction {
+        if (historyIds.isEmpty()) return@withTransaction 0
+        val accounts = d.allAccounts()
+        val chosen = CardSignRepair.candidates(d.allChangeHistory(), accounts)
+            .filter { it.historyId in historyIds }
+        var n = 0
+        chosen.forEach { c ->
+            val a = accounts.firstOrNull { it.id == c.accountId } ?: return@forEach
+            val current = LedgerMath.balances(d.allTxns(), listOf(a))[c.accountId] ?: a.openingBalance
+            if (kotlin.math.abs(round2(current + c.delta) - current) < 0.005) return@forEach
+            insertAdjustment(
+                c.accountId, c.delta,
+                "Card credit correction", "Restored card credit after the old sign error"
+            )
+            record("ACCOUNT", c.accountId, CardSignRepair.ACTION_REPAIRED,
+                JSONObject().put("from", current).put("to", round2(current + c.delta))
+                    .put("repaired", c.historyId).put("recordedTo", c.to).toString())
+            n++
+        }
+        n
     }
 
     private suspend fun ensureAdjustmentHead(kind: String) {
@@ -418,6 +463,7 @@ class Repository(private val db: AppDatabase) {
         val cleanAmount = round2(amount.coerceIn(0.0, 1_000_000_000.0))
         require(cleanRole == BudgetRole.OPEN || cleanAmount > 0.0) { "Enter an amount for this head." }
         val cleanDue = if (cleanRole == BudgetRole.COMMITTED) dueDay.coerceIn(0, 31) else 0
+        val standingBefore = d.allBudgets().firstOrNull { it.name == name }?.amount ?: 0.0
         when {
             cleanRole == BudgetRole.OPEN || cleanAmount <= 0.0 -> d.deleteBudget(name)
             else -> d.upsertBudget(Budget(name, cleanAmount))
@@ -433,7 +479,12 @@ class Repository(private val db: AppDatabase) {
                     )
                 )
             } else {
-                d.updateCommitment(existing.id, cleanAmount, cleanDue)
+                // A settled-below month carries a lowered row amount. Keep it while the bill's
+                // standing ceiling is edited, so changing the due day or raising the ceiling
+                // never clears this month's full & final marker.
+                val settledBelow = standingBefore > 0.004 &&
+                    existing.amount < round2(standingBefore) - 0.004
+                d.updateCommitment(existing.id, if (settledBelow) existing.amount else cleanAmount, cleanDue)
             }
         } else if (cleanRole != BudgetRole.COMMITTED) {
             // Leaving Committed drops only this month's row, so history stays honest.
@@ -507,6 +558,93 @@ class Repository(private val db: AppDatabase) {
     suspend fun relinkCommitment(id: Long) = db.withTransaction {
         val t = d.txnById(id) ?: return@withTransaction
         d.update(linked(t.copy(commitmentOptOut = false)))
+    }
+
+    /**
+     * Marks a bill month full & final at [actualPaid]. Expenses already logged in that head and
+     * month count toward it; any difference is added as a linked expense on [accountId]. The
+     * standing ceiling is untouched: paying below it lowers only this month's row, so the unused
+     * part returns to Flexible balance while next month reserves the full ceiling again. Paying
+     * above it keeps the ceiling on the row and the extra is covered from Flexible balance.
+     */
+    suspend fun settleBill(
+        name: String, actualPaid: Double, accountId: Long, month: String = monthKey()
+    ) = db.withTransaction {
+        require(validDailyLimitMonth(month)) { "Invalid month." }
+        val head = d.categoryByName(name, "EXPENSE") ?: throw IllegalArgumentException("Head not found.")
+        val standing = d.allBudgets().firstOrNull { it.name == name }?.amount ?: 0.0
+        require(head.budgetRole == BudgetRole.COMMITTED && !head.budgetExcluded && standing > 0.0) {
+            "Choose a bill with a ceiling first."
+        }
+        require(actualPaid.isFinite() && actualPaid > 0.0) { "Enter the amount you paid." }
+        require(actualPaid <= 1_000_000_000.0) { "That amount is too large." }
+        val clean = round2(actualPaid)
+        require(clean > 0.0) { "Enter the amount you paid." }
+        val ceiling = round2(standing)
+        val zone = ZoneId.systemDefault()
+        val ym = YearMonth.parse(month)
+        val from = ym.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = ym.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        // Same net-paid rule as budgetSettledByHead: linked to this head, not opted out,
+        // not excluded from the budget, refunds subtract.
+        val logged = d.allTxns().asSequence()
+            .filter {
+                it.type == "EXPENSE" && !it.excludeFromBudget && it.date in from until to &&
+                    it.category == name && !it.commitmentOptOut
+            }
+            .sumOf { if (it.isRefund) -it.myAmount else it.myAmount }
+        require(clean >= logged - 0.004) {
+            "Enter at least what is already logged, or edit those entries first."
+        }
+        val delta = round2(clean - logged)
+        val existing = d.commitmentFor(name, month)
+        val dueDay = existing?.dueDay ?: head.dueDay
+        val rowId = existing?.id ?: d.insertCommitment(
+            Commitment(
+                name = name, month = month, amount = ceiling, dueDay = dueDay,
+                createdAt = System.currentTimeMillis()
+            )
+        )
+        if (delta > 0.004) {
+            require(accountId != 0L && d.allAccounts().any { it.id == accountId }) {
+                "Choose an account for the extra amount."
+            }
+            val now = LocalDate.now()
+            val targetDate = if (ym == YearMonth.from(now)) now else ym.atDay(
+                if (dueDay in 1..ym.lengthOfMonth()) dueDay else ym.lengthOfMonth()
+            )
+            d.insert(
+                Txn(
+                    type = "EXPENSE", amount = delta, merchant = name, note = "Full & final",
+                    date = targetDate.atStartOfDay(zone).toInstant().toEpochMilli(),
+                    category = name, accountId = accountId,
+                    createdAt = System.currentTimeMillis(), commitmentId = rowId
+                )
+            )
+        }
+        val stored = if (clean < ceiling - 0.004) clean else ceiling
+        d.updateCommitment(rowId, stored, dueDay)
+        record(
+            "HEAD", 0L, "SETTLE",
+            JSONObject().put("head", name).put("month", month).put("amount", clean)
+                .put("ceiling", ceiling).put("added", delta).put("stored", stored).toString()
+        )
+    }
+
+    /** Puts this month's bill back to the standing ceiling so it reserves the full amount again. */
+    suspend fun reopenBill(name: String, month: String = monthKey()) = db.withTransaction {
+        require(validDailyLimitMonth(month)) { "Invalid month." }
+        d.categoryByName(name, "EXPENSE") ?: throw IllegalArgumentException("Head not found.")
+        val standing = round2(d.allBudgets().firstOrNull { it.name == name }?.amount ?: 0.0)
+        require(standing > 0.0) { "Choose a bill with a ceiling first." }
+        val existing = d.commitmentFor(name, month) ?: return@withTransaction
+        if (kotlin.math.abs(existing.amount - standing) <= 0.004) return@withTransaction
+        d.updateCommitment(existing.id, standing, existing.dueDay)
+        record(
+            "HEAD", 0L, "REOPEN",
+            JSONObject().put("head", name).put("month", month).put("from", existing.amount)
+                .put("amount", standing).put("ceiling", standing).toString()
+        )
     }
 
     /** Kept for callers that only know a name; the role decides what the amount means. */

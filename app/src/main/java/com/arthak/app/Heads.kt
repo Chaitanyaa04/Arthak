@@ -84,6 +84,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -230,18 +231,24 @@ fun HeadChoice(
         modifier.fillMaxWidth().clip(shape).background(fill)
             .semantics { this.selected = selected }
             .tactile(pressedScale = 0.96f, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 3.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         HeadTile(name, 52.dp, emphasized = selected, kind = kind)
         Spacer(Modifier.height(5.dp))
-        Text(
-            name,
-            color = label,
-            fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 2.dp)
-        )
+        // Reserve the same two-line label area on every tile so rows stay aligned; long names
+        // ellipsize cleanly on the second line instead of spilling or breaking mid-cell.
+        Box(Modifier.fillMaxWidth().heightIn(min = 28.dp), contentAlignment = Alignment.TopCenter) {
+            Text(
+                name.trim(),
+                color = label,
+                fontSize = 12.sp, lineHeight = 14.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+        }
     }
 }
 
@@ -266,7 +273,7 @@ fun HeadStrip(
 ) {
     val shown = names.take(limit)
     val scroll = rememberScrollState()
-    val itemPx = with(LocalDensity.current) { 68.dp.roundToPx() }
+    val itemPx = with(LocalDensity.current) { 76.dp.roundToPx() }
     // When a new entry opens with a head already chosen (the "+ then pick a head" flow),
     // the strip has not been measured yet, so wait for a frame and recentre the chosen head.
     LaunchedEffect(selected, shown) {
@@ -284,9 +291,9 @@ fun HeadStrip(
         }
     }
     Row(verticalAlignment = Alignment.Top) {
-        Row(Modifier.weight(1f).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.weight(1f).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             shown.forEach { n ->
-                HeadChoice(n, n == selected, Modifier.width(66.dp), kind = kind) { onPick(n) }
+                HeadChoice(n, n == selected, Modifier.width(72.dp), kind = kind) { onPick(n) }
             }
         }
         Box(Modifier.padding(top = 12.dp)) { PinnedMore(onMore, 52.dp) }

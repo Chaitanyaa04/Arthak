@@ -764,7 +764,7 @@ private fun LedgerSafeTodayHead(
                     .padding(vertical = 6.dp)
             )
             Text(
-                "Open Budgets → Day to turn Limit heads on or off.",
+                BudgetCopy.SAFE_TODAY_OPEN_DAY,
                 color = L.muted, fontSize = 12.sp
             )
         }
@@ -798,9 +798,11 @@ private fun LedgerSafeTodayHead(
             }
             Spacer(Modifier.height(2.dp))
             val explained = if (adjusted) {
-                "${rupeesPaise(safe.basisPaise(true))} left in heads ÷ ${safe.daysLeft} days"
+                "${rupeesPaise(safe.basisPaise(true))}${BudgetCopy.SAFE_TODAY_LEFT_HEADS_DIVISION_SUFFIX}" +
+                    "${safe.daysLeft}${BudgetCopy.SAFE_TODAY_DAYS_SUFFIX}"
             } else {
-                "${rupeesPaise(safe.basisPaise(false))} limits ÷ ${safe.daysInMonth} days"
+                "${rupeesPaise(safe.basisPaise(false))}${BudgetCopy.SAFE_TODAY_CAPS_DIVISION_SUFFIX}" +
+                    "${safe.daysInMonth}${BudgetCopy.SAFE_TODAY_DAYS_SUFFIX}"
             }
             Text(
                 explained,
