@@ -19,6 +19,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 import kotlin.math.max
 
 /**
@@ -76,6 +78,12 @@ private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val trips by vm.trips.collectAsState()
     val names = remember(accs) { accs.associate { it.id to it.name } }
     val tripNames = remember(trips) { trips.associate { it.id to it.name } }
+    val hiddenInsights by vm.prefs.insightsHidden.collectAsState()
+    val savedHeadCharts by vm.prefs.headCharts.collectAsState()
+    // Charts follow the Insights visibility rule: "Keep out of Insights" hides entries here too.
+    val chartTxns = remember(txns, hiddenInsights) {
+        txns.filter { insightHideKey(it) !in hiddenInsights }
+    }
 
     val now = LocalDate.now()
     val month = monthKey(now)
@@ -270,6 +278,19 @@ private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
             committedRow.canReopen -> BudgetCopy.BILL_CAN_REOPEN_HELP
             else -> BudgetCopy.BILL_SETTLE_HINT
         }
+        // Charts exist for real expense heads only, never for "Everything else".
+        val headCharts = if (isEverythingElse) null else {
+            val row = heads.firstOrNull { it.name == head }
+            val cap = row?.takeIf {
+                !it.excluded && (it.role == BudgetRole.PLANNED || it.role == BudgetRole.COMMITTED)
+            }?.amount ?: 0.0
+            HeadChartHost(
+                prefs = vm.prefs, head = head,
+                charts = savedHeadCharts[head].orEmpty(),
+                txns = chartTxns, heads = heads, monthlyCap = cap,
+                today = now, zone = zone
+            )
+        }
         HeadTransactionsSheet(
             head = title,
             periodLabel = BudgetCopy.THIS_MONTH,
@@ -312,7 +333,8 @@ private fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
                     drillHead = null
                     settlingBill = committedRow.head.name
                 })
-            }
+            },
+            charts = headCharts
         )
     }
 }
@@ -1336,11 +1358,22 @@ fun HeadTransactionsSheet(
     note: String?, onOpen: (Txn) -> Unit, onEditCap: () -> Unit, onDismiss: () -> Unit,
     paren: Boolean = false,
     billActionLabel: String? = null, billActionHelp: String? = null,
-    onBillAction: (() -> Unit)? = null
+    onBillAction: (() -> Unit)? = null,
+    charts: HeadChartHost? = null
 ) {
     // The list is already the exact set of rows behind Spent; count and total come from it.
     val net = txns.sumOf { if (it.isRefund) -it.myAmount else it.myAmount }
     val sorted = txns.sortedByDescending { it.date }
+    var chartsExpanded by rememberSaveable { mutableStateOf(false) }
+    var addChartOpen by remember { mutableStateOf(false) }
+    var removedChart by remember { mutableStateOf<RemovedHeadChart?>(null) }
+    LaunchedEffect(removedChart) {
+        val pending = removedChart
+        if (pending != null) {
+            delay(6000)
+            if (removedChart == pending) removedChart = null
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1417,6 +1450,19 @@ fun HeadTransactionsSheet(
                 Spacer(Modifier.height(8.dp))
                 Hairline()
             }
+            if (charts != null) {
+                item(key = "head-charts") {
+                    HeadChartsSection(
+                        host = charts,
+                        expanded = chartsExpanded,
+                        onToggle = { chartsExpanded = !chartsExpanded },
+                        onAdd = { addChartOpen = true },
+                        removed = removedChart,
+                        onRemoved = { removedChart = it }
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
             if (sorted.isEmpty()) {
                 item {
                     Text(
@@ -1445,6 +1491,17 @@ fun HeadTransactionsSheet(
                     if (dayIndex != days.lastIndex) item(key = "bg-$date") { Spacer(Modifier.height(12.dp)) }
                 }
             }
+        }
+        if (addChartOpen && charts != null) {
+            AddHeadChartSheet(
+                host = charts,
+                onDismiss = { addChartOpen = false },
+                onAdd = { type, period ->
+                    val added = charts.prefs.addHeadChart(charts.head, type, period)
+                    if (added) addChartOpen = false
+                    added
+                }
+            )
         }
     }
 }

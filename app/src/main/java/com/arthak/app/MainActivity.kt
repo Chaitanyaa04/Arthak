@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -225,11 +226,16 @@ fun App(vm: MainViewModel, onAuth: () -> Unit, onConfirm: (String, () -> Unit) -
     LedgerTheme(theme) {
         CompositionLocalProvider(LocalHaptics provides haptics, LocalNegParen provides parenNeg) {
             Box(Modifier.fillMaxSize().background(L.bg)) {
-                if (!onboarded) Onboarding(vm) {
-                    vm.prefs.setOnboarded(true)
-                    MonitorController.sync(ctx); CheckinScheduler.sync(ctx)
-                } else Shell(vm, onConfirm)
-                if (locked && onboarded) LockScreen(onAuth)
+                val shellState = rememberSaveableStateHolder()
+                when {
+                    !onboarded -> Onboarding(vm) {
+                        vm.prefs.setOnboarded(true)
+                        MonitorController.sync(ctx); CheckinScheduler.sync(ctx)
+                    }
+                    // Never keep the app UI, its sheets, dialogs or snackbars alive under the lock.
+                    locked -> LockScreen(onAuth)
+                    else -> shellState.SaveableStateProvider("shell") { Shell(vm, onConfirm) }
+                }
             }
         }
     }

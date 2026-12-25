@@ -220,6 +220,8 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
     val insightsHidden = MutableStateFlow(loadHiddenInsights())
     /** Heads with a monthly cap but no daily limit, for things that happen only a few times a month. */
     val monthlyOnlyHeads = MutableStateFlow(loadEncodedSet("monthlyonly"))
+    /** Per-head charts shown in the Budget drill sheet. Separate from ledger and budget rows. */
+    val headCharts = MutableStateFlow(loadHeadCharts())
     /** False until the seeded budget has been seen once, so the quiet review line shows only then. */
     val budgetReviewed = MutableStateFlow(sp.getBoolean("budgetrev", false))
     /** "2026-12|Food|80" thresholds already shown, so an inline nudge never repeats. */
@@ -287,6 +289,9 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
 
     private fun loadHiddenInsights(): Set<String> =
         (sp.getString("insighthidden", "") ?: "").split(';').filter { it.contains(':') }.toSet()
+
+    private fun loadHeadCharts(): Map<String, List<HeadChart>> =
+        decodeHeadCharts(sp.getString("headcharts", null))
 
     /**
      * Reads the saved Insights order. Unknown keys are dropped and any newly added section is
@@ -472,6 +477,90 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
         monthlyOnlyHeads.value = next
         sp.edit().putString("monthlyonly", next.joinToString(";") { encodePrefToken(it) }).apply()
     }
+
+    private fun saveHeadCharts(next: Map<String, List<HeadChart>>) {
+        headCharts.value = next
+        if (next.isEmpty()) sp.edit().remove("headcharts").apply()
+        else sp.edit().putString("headcharts", encodeHeadCharts(next)).apply()
+    }
+
+    /** Replaces every saved chart card, used by backup restore. */
+    fun setHeadCharts(charts: Map<String, List<HeadChart>>) {
+        val next = LinkedHashMap<String, List<HeadChart>>()
+        for ((rawHead, list) in charts) {
+            if (next.size >= MAX_CHART_HEADS) break
+            val head = HeadsMath.cleanName(rawHead)
+            if (head.isEmpty()) continue
+            val clean = cleanHeadChartList(list)
+            if (clean.isNotEmpty()) next[head] = clean
+        }
+        saveHeadCharts(next)
+    }
+
+    /** Adds one card for a real head. Duplicate types and periods are allowed up to the card cap. */
+    fun addHeadChart(head: String, type: HeadChartType, period: ChartPeriod): Boolean {
+        val name = HeadsMath.cleanName(head)
+        if (name.isEmpty()) return false
+        val current = headCharts.value
+        val list = current[name].orEmpty()
+        if (list.size >= MAX_HEAD_CHARTS) return false
+        val usedIds = current.values.asSequence().flatten().map { it.id }.toSet()
+        var id = newHeadChartId()
+        while (id in usedIds) id = newHeadChartId()
+        saveHeadCharts(current + (name to (list + HeadChart(id, type, period))))
+        return true
+    }
+
+    fun setHeadChartPeriod(head: String, id: String, period: ChartPeriod): Boolean {
+        val name = HeadsMath.cleanName(head)
+        val list = headCharts.value[name] ?: return false
+        val index = list.indexOfFirst { it.id == id }
+        if (index < 0 || list[index].period == period) return false
+        val next = list.toMutableList().apply { set(index, list[index].copy(period = period)) }
+        saveHeadCharts(headCharts.value + (name to next))
+        return true
+    }
+
+    /** Moves one card by [delta] positions inside its head's saved order. */
+    fun moveHeadChart(head: String, id: String, delta: Int): Boolean {
+        if (delta == 0) return false
+        val name = HeadsMath.cleanName(head)
+        val list = headCharts.value[name] ?: return false
+        val from = list.indexOfFirst { it.id == id }
+        if (from < 0) return false
+        val to = (from + delta).coerceIn(0, list.lastIndex)
+        if (to == from) return false
+        val next = list.toMutableList().apply { add(to, removeAt(from)) }
+        saveHeadCharts(headCharts.value + (name to next))
+        return true
+    }
+
+    /** Removes one card and returns it so the caller can offer Undo. */
+    fun removeHeadChart(head: String, id: String): HeadChart? {
+        val name = HeadsMath.cleanName(head)
+        val current = headCharts.value
+        val list = current[name] ?: return null
+        val index = list.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        val removed = list[index]
+        val remaining = list.toMutableList().apply { removeAt(index) }
+        val next = if (remaining.isEmpty()) current - name else current + (name to remaining)
+        saveHeadCharts(next)
+        return removed
+    }
+
+    /** Restores a removed card at its old position for Undo. */
+    fun restoreHeadChart(head: String, index: Int, chart: HeadChart): Boolean {
+        val name = HeadsMath.cleanName(head)
+        if (name.isEmpty() || !validChartId(chart.id)) return false
+        val current = headCharts.value
+        val list = current[name].orEmpty()
+        if (list.any { it.id == chart.id } || list.size >= MAX_HEAD_CHARTS) return false
+        val at = index.coerceIn(0, list.size)
+        val restored = list.toMutableList().apply { add(at, chart) }
+        saveHeadCharts(current + (name to restored))
+        return true
+    }
     /**
      * Drops preferences that point at rows replaced by a backup restore. Restored prefs themselves
      * come from the backup; old ids (accounts, transactions, insight keys) must never leak across.
@@ -480,9 +569,12 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
         monthlyOnly: Set<String>,
         accountIds: Set<Long>,
         txnIds: Set<Long>,
-        insightKeys: Set<String>
+        insightKeys: Set<String>,
+        charts: Map<String, List<HeadChart>> = emptyMap()
     ) {
         setMonthlyOnlyHeads(monthlyOnly)
+        // Restored charts come from the backup; an older backup without charts clears them.
+        setHeadCharts(charts)
         setDefaultHeadsSeededV6(true)
         if (lastPaySource.value !in accountIds) setLastPaySource(0L)
         setAccountOrder(accountOrder.value.filter { it in accountIds })

@@ -41,6 +41,19 @@ class RestoreSecurityTest {
     }
 
     @Test
+    fun restoredPhotosOnlyInstallAppPrefixedReferencedFiles() {
+        val referenced = setOf("pfp_keep.jpg", "notes.txt", "../pfp_escape.jpg")
+        assertTrue(shouldInstallRestoredPhoto("pfp_keep.jpg", referenced))
+        assertTrue(shouldInstallRestoredPhoto("pfp_new.png", setOf("pfp_new.png")))
+        assertFalse(shouldInstallRestoredPhoto("notes.txt", referenced))
+        assertFalse(shouldInstallRestoredPhoto("pfp_missing.png", referenced))
+        assertFalse(shouldInstallRestoredPhoto("../pfp_escape.jpg", referenced))
+        assertFalse(shouldInstallRestoredPhoto("pfp_/escape.jpg", setOf("pfp_/escape.jpg")))
+        assertFalse(shouldInstallRestoredPhoto("pfp_keep.jpg.jpg", referenced))
+        assertFalse(shouldInstallRestoredPhoto("pfp_keep.jpg", emptySet()))
+    }
+
+    @Test
     fun internalTokenComparisonRejectsMissingAndDifferentValues() {
         assertTrue(secretEquals("abc123", "abc123"))
         assertFalse(secretEquals(null, "abc123"))

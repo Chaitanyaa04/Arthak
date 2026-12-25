@@ -66,6 +66,11 @@ internal fun restoreSafetyBlocker(
 internal fun unreferencedPersonPhotos(fileNames: List<String>, referenced: Set<String>): List<String> =
     fileNames.filter { it.startsWith("pfp_") && it !in referenced }
 
+/** Restore installs only app-created photo names that a restored person still references. */
+internal fun shouldInstallRestoredPhoto(name: String, referenced: Set<String>): Boolean =
+    name.startsWith("pfp_") && name.length <= 120 &&
+        name.matches(Regex("[A-Za-z0-9._-]+")) && !name.contains("..") && name in referenced
+
 internal data class ParsedBackup(
     val exportedAt: Long,
     val accounts: List<Account>,
@@ -93,7 +98,9 @@ internal data class ParsedBackup(
     val monthlyOnly: Set<String>,
     /** Schema 11: standing per-head daily targets by month. Older backups have none. */
     val dailyLimits: List<DailyLimit>,
-    val photos: Map<String, String>
+    val photos: Map<String, String>,
+    /** Optional in schema 11: older backups have no charts and clear saved chart cards. */
+    val charts: Map<String, List<HeadChart>> = emptyMap()
 )
 
 /** Full-fidelity local backup, including the local Recycle Bin and change history. */
@@ -202,6 +209,7 @@ object BackupManager {
             }
             JSONObject().apply {
                 put("app", "Arthak"); put("schema", 11); put("exportedAt", System.currentTimeMillis())
+                put("charts", chartsBackupArray(AppPrefs.get(c).headCharts.value))
                 put("accounts", JSONArray().also { a -> accs.forEach {
                     a.put(JSONObject().put("id", it.id).put("name", it.name).put("type", it.type)
                         .put("opening", it.openingBalance).put("color", it.color)
@@ -354,6 +362,7 @@ object BackupManager {
         val dailyCapsArr = if (schema >= 10) o.optJSONArray("dailyCaps") ?: JSONArray() else JSONArray()
         val monthlyOnlyArr = if (schema >= 10) o.optJSONArray("monthlyOnly") ?: JSONArray() else JSONArray()
         val dailyLimitsArr = if (schema >= 11) o.optJSONArray("dailyLimits") ?: JSONArray() else JSONArray()
+        val chartArr = o.optJSONArray("charts") ?: JSONArray()
 
         require(accArr.length() in 1..MAX_ACCOUNTS) { "Invalid account count in backup." }
         require(txnArr.length() <= MAX_TXNS) { "Backup exceeds maximum transaction count." }
@@ -362,6 +371,7 @@ object BackupManager {
             dailyLimitsArr.length() <= MAX_OTHER && monthlyOnlyArr.length() <= MAX_OTHER &&
             catArr.length() <= MAX_OTHER && recArr.length() <= MAX_OTHER &&
             pendingArr.length() <= MAX_OTHER && markArr.length() <= MAX_PERSONS) { "Backup exceeds allowed metadata limits." }
+        require(chartArr.length() <= MAX_BACKUP_CHART_RECORDS) { "Backup exceeds chart limits." }
         require(deletedArr.length() <= MAX_TXNS && historyArr.length() <= MAX_HISTORY) { "Backup exceeds local history limits." }
         require(groupArr.length() <= MAX_OTHER && groupMemberArr.length() <= MAX_TXNS && groupDebtArr.length() <= MAX_TXNS) { "Backup exceeds group limits." }
         require(tripArr.length() <= MAX_OTHER && tripMemberArr.length() <= MAX_TXNS && tripDebtArr.length() <= MAX_TXNS) { "Backup exceeds event limits." }
@@ -499,6 +509,8 @@ object BackupManager {
         } else budgets0
 
         val expenseNames = cats.asSequence().filter { it.kind == "EXPENSE" }.map { it.name }.toSet()
+        // Optional charts may mention a head removed since export; keep only real expense heads.
+        val charts = parseBackupCharts(chartArr, expenseNames)
         // Schema 10 caps and Safe today choices; older backups have none and count every head.
         val dailyCaps = (0 until dailyCapsArr.length()).map { dailyCapsArr.getJSONObject(it) }.mapNotNull {
             val name = HeadsMath.cleanName(it.getString("name"))
@@ -782,7 +794,7 @@ object BackupManager {
 
         return ParsedBackup(o.optLong("exportedAt", 0L), accs, txns, persons, budgets, cats, recs, pending, marks,
             deleted, history, groups, groupMembers, groupDebts, trips, tripMembers, tripDebts,
-            cardCycles, statementMetas, commitments, monthlyOnly, dailyLimits, photos)
+            cardCycles, statementMetas, commitments, monthlyOnly, dailyLimits, photos, charts)
     }
 
     /** Validate and summarise before asking the user to confirm a restore. */
@@ -805,7 +817,7 @@ object BackupManager {
         try {
             if (stageDir != null) {
                 b.photos.forEach { (name, b64) ->
-                    if (name in referencedPhotos) {
+                    if (shouldInstallRestoredPhoto(name, referencedPhotos)) {
                         val bytes = Base64.decode(b64, Base64.NO_WRAP)
                         File(stageDir, name).writeBytes(bytes)
                         stagedNames += name
@@ -864,7 +876,8 @@ object BackupManager {
                     monthlyOnly = b.monthlyOnly,
                     accountIds = b.accounts.map { it.id }.toSet(),
                     txnIds = b.txns.map { it.id }.toSet(),
-                    insightKeys = b.txns.map { insightHideKey(it) }.toSet()
+                    insightKeys = b.txns.map { insightHideKey(it) }.toSet(),
+                    charts = b.charts
                 )
             }
         } finally {
