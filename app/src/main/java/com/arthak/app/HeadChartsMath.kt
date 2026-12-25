@@ -1,5 +1,6 @@
 package com.arthak.app
 
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -16,7 +17,10 @@ enum class HeadChartType(val key: String) {
     MERCHANTS("MERCHANTS"),
     CALENDAR("CALENDAR"),
     SPREAD("SPREAD"),
-    BUDGET("BUDGET");
+    BUDGET("BUDGET"),
+    PIE("PIE"),
+    RING("RING"),
+    RADAR("RADAR");
 
     companion object {
         fun fromKey(key: String): HeadChartType? = entries.firstOrNull { it.key == key }
@@ -127,6 +131,29 @@ data class BudgetChartData(
     override val hasData: Boolean get() = budget > 0.0
 }
 
+/** One positive share of net spend for a pie or ring card. */
+data class ShareSlice(val label: String, val value: Double, val count: Int)
+
+data class ShareChartData(
+    val slices: List<ShareSlice>,
+    override val total: Double,
+    val txnCount: Int,
+    /** True for a ring/donut, false for a filled pie. */
+    val ring: Boolean = false
+) : HeadChartData() {
+    override val hasData: Boolean get() = slices.isNotEmpty() && total > 0.004
+}
+
+/** Net spend on the seven weekdays, drawn on a radar card. */
+data class RadarChartData(
+    val axes: List<ChartPoint>,
+    override val total: Double,
+    val maxValue: Double,
+    val txnCount: Int
+) : HeadChartData() {
+    override val hasData: Boolean get() = txnCount > 0 && axes.any { it.value > 0.004 }
+}
+
 /** Same spend rule as the Insights chart filter. */
 internal fun isChartSpend(t: Txn): Boolean = t.type == "EXPENSE" && !t.excludeFromBudget
 
@@ -134,7 +161,9 @@ internal fun isChartSpend(t: Txn): Boolean = t.type == "EXPENSE" && !t.excludeFr
 internal fun signedChartSpend(t: Txn): Double = if (t.isRefund) -t.myAmount else t.myAmount
 
 internal const val CHART_NO_MERCHANT = "No merchant"
+internal const val CHART_UNCATEGORISED = "Uncategorized"
 internal const val CHART_MERCHANT_LIMIT = 6
+internal const val CHART_SHARE_SLICES = 6
 
 private val SPREAD_BANDS: List<Pair<String, Double>> = listOf(
     "Under 100" to 100.0,
@@ -208,6 +237,13 @@ fun buildHeadChart(
         HeadChartType.CALENDAR -> buildCalendar(entries, window, zone)
         HeadChartType.SPREAD -> buildSpread(entries)
         HeadChartType.BUDGET -> buildBudget(entries, period, monthlyCap)
+        HeadChartType.PIE -> buildShare(entries, ring = false, fallback = CHART_NO_MERCHANT, zone = zone) {
+            it.merchant
+        }
+        HeadChartType.RING -> buildShare(entries, ring = true, fallback = "No day", zone = zone) {
+            weekdayShort(chartLocalDate(it.date, zone).dayOfWeek)
+        }
+        HeadChartType.RADAR -> buildWeekdayRadar(entries, zone)
     }
 }
 
@@ -288,7 +324,7 @@ private fun buildPace(entries: List<Txn>, period: ChartPeriod, window: ChartWind
     )
 }
 
-private fun buildMerchants(entries: List<Txn>): MerchantChartData {
+internal fun buildMerchants(entries: List<Txn>): MerchantChartData {
     val grouped = entries.groupBy { it.merchant.trim().ifEmpty { CHART_NO_MERCHANT } }
     val bars = grouped.map { (name, list) ->
         ChartPoint(name, list.sumOf { signedChartSpend(it) }, list.size)
@@ -304,7 +340,7 @@ private fun buildMerchants(entries: List<Txn>): MerchantChartData {
     )
 }
 
-private fun buildCalendar(entries: List<Txn>, window: ChartWindow, zone: ZoneId): CalendarChartData {
+internal fun buildCalendar(entries: List<Txn>, window: ChartWindow, zone: ZoneId): CalendarChartData {
     val byDay = entries.groupBy { localDate(it.date, zone) }
     val days = generateSequence(window.from) { it.plusDays(1) }
         .takeWhile { it.isBefore(window.to) }
@@ -329,7 +365,7 @@ private fun buildCalendar(entries: List<Txn>, window: ChartWindow, zone: ZoneId)
     )
 }
 
-private fun buildSpread(entries: List<Txn>): SpreadChartData {
+internal fun buildSpread(entries: List<Txn>): SpreadChartData {
     // A refund is not another amount band; the distribution describes money spent.
     val spends = entries.filter { !it.isRefund }.map { abs(it.myAmount) }.filter { it > 0.004 }
     val counts = IntArray(SPREAD_BANDS.size)
@@ -359,7 +395,7 @@ private fun buildSpread(entries: List<Txn>): SpreadChartData {
     )
 }
 
-private fun buildBudget(entries: List<Txn>, period: ChartPeriod, monthlyCap: Double): BudgetChartData {
+internal fun buildBudget(entries: List<Txn>, period: ChartPeriod, monthlyCap: Double): BudgetChartData {
     val spent = entries.sumOf { signedChartSpend(it) }
     val budget = monthlyCap * period.months
     val fraction = if (budget > 0.0) (spent / budget).coerceAtLeast(0.0) else 0.0
@@ -370,6 +406,65 @@ private fun buildBudget(entries: List<Txn>, period: ChartPeriod, monthlyCap: Dou
         over = maxOf(0.0, spent - budget),
         overBudget = spent > budget + 0.004,
         months = period.months,
+        txnCount = entries.size
+    )
+}
+
+/** Local calendar date for an epoch-millisecond transaction timestamp. */
+internal fun chartLocalDate(ms: Long, zone: ZoneId): LocalDate = localDate(ms, zone)
+
+/** Short weekday label used by the ring and radar cards. */
+internal fun weekdayShort(day: DayOfWeek): String = when (day) {
+    DayOfWeek.MONDAY -> "Mon"
+    DayOfWeek.TUESDAY -> "Tue"
+    DayOfWeek.WEDNESDAY -> "Wed"
+    DayOfWeek.THURSDAY -> "Thu"
+    DayOfWeek.FRIDAY -> "Fri"
+    DayOfWeek.SATURDAY -> "Sat"
+    DayOfWeek.SUNDAY -> "Sun"
+}
+
+/**
+ * Positive net-spend shares, sorted largest first. The top [CHART_SHARE_SLICES] groups stay
+ * separate and everything after them is combined into "Other" so a pie or ring stays readable.
+ */
+internal fun buildShare(
+    entries: List<Txn>,
+    ring: Boolean,
+    fallback: String,
+    zone: ZoneId,
+    dimension: (Txn) -> String
+): ShareChartData {
+    val grouped = entries.groupBy { dimension(it).trim().ifEmpty { fallback } }
+    val all = grouped.map { (label, list) ->
+        ShareSlice(label, list.sumOf { signedChartSpend(it) }, list.size)
+    }
+        .filter { it.value > 0.004 }
+        .sortedWith(compareByDescending<ShareSlice> { it.value }.thenBy { it.label })
+    val top = all.take(CHART_SHARE_SLICES)
+    val rest = all.drop(CHART_SHARE_SLICES)
+    val slices = if (rest.isEmpty()) top else top + ShareSlice(
+        "Other", rest.sumOf { it.value }, rest.sumOf { it.count }
+    )
+    return ShareChartData(
+        slices = slices,
+        total = slices.sumOf { it.value },
+        txnCount = entries.size,
+        ring = ring
+    )
+}
+
+/** Net spend on Monday..Sunday across every visible entry in the window. */
+internal fun buildWeekdayRadar(entries: List<Txn>, zone: ZoneId): RadarChartData {
+    val byDay = entries.groupBy { chartLocalDate(it.date, zone).dayOfWeek }
+    val axes = DayOfWeek.entries.map { day ->
+        val list = byDay[day].orEmpty()
+        ChartPoint(weekdayShort(day), list.sumOf { signedChartSpend(it) }, list.size)
+    }
+    return RadarChartData(
+        axes = axes,
+        total = axes.sumOf { it.value },
+        maxValue = maxOf(0.0, axes.maxOfOrNull { it.value } ?: 0.0),
         txnCount = entries.size
     )
 }

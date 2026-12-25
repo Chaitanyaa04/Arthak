@@ -321,17 +321,17 @@ fun MonoButton(
 }
 
 /**
- * One chip shape everywhere: fixed 34 dp height, 10 dp corners, a soft accent tint when
- * selected. An optional long-press is used by the quick strip; every other call site keeps
- * the plain tap it had before.
+ * One chip shape everywhere: a calm pill with a soft accent tint when selected. The compact
+ * variant tightens height and padding for period strips; an optional long-press is used by the
+ * quick strip while every other call site keeps the plain tap it had before.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Chip(
     t: String, selected: Boolean, onLongClick: (() -> Unit)? = null, tall: Boolean = false,
-    onClick: () -> Unit
+    compact: Boolean = false, onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(if (compact) 9.dp else 10.dp)
     val haptic = LocalHapticFeedback.current
     val allowHaptic = LocalHaptics.current
     val isSelected = selected
@@ -345,7 +345,7 @@ fun Chip(
         )
     } else Modifier.tactile(onClick)
     Box(
-        Modifier.height(if (tall) 48.dp else 40.dp).clip(shape)
+        Modifier.height(if (compact) 32.dp else if (tall) 48.dp else 40.dp).clip(shape)
             .semantics { this.selected = isSelected }
             .then(
                 if (selected) Modifier
@@ -354,11 +354,11 @@ fun Chip(
                 else Modifier.border(1.dp, L.border.copy(alpha = 0.8f), shape).background(L.surface)
             )
             .then(gesture)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = if (compact) 9.dp else 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
-            t, color = if (selected) L.accent else L.text, fontSize = 12.sp,
+            t, color = if (selected) L.accent else L.text, fontSize = if (compact) 11.sp else 12.sp,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal, maxLines = 1
         )
     }
@@ -413,14 +413,22 @@ fun SheetHeader(
 
 /** A grouped surface inside a sheet so related controls read as one block, like the + sheet. */
 @Composable
-fun SheetSection(label: String, info: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun SheetSection(
+    label: String,
+    info: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
     val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(L.raised)
             .border(1.dp, L.border, shape).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = {
-            CapInfo(label, info, color = L.text)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                CapInfo(label, info, Modifier.weight(1f), color = L.text)
+                if (trailing != null) trailing()
+            }
             content()
         }
     )

@@ -416,7 +416,7 @@ class HeadChartsTest {
                 .put(JSONObject().put("id", "keep").put("type", "PACE").put("period", "6M"))
                 .put(JSONObject().put("id", "keep").put("type", "COLUMNS").put("period", "1M"))
                 .put(JSONObject().put("id", "bad type").put("type", "COLUMNS").put("period", "1M"))
-                .put(JSONObject().put("id", "unknown").put("type", "PIE").put("period", "1M"))
+                .put(JSONObject().put("id", "unknown").put("type", "SANKEY").put("period", "1M"))
                 .put(JSONObject().put("id", "badperiod").put("type", "PACE").put("period", "2W")))
             .put("Rent", "not-an-array")
             .toString()
@@ -427,9 +427,17 @@ class HeadChartsTest {
         assertTrue(decodeHeadCharts("not json").isEmpty())
         assertTrue(decodeHeadCharts(null).isEmpty())
 
-        val nine = (0 until 9).map { HeadChart("id$it", HeadChartType.COLUMNS, ChartPeriod.ONE_M) }
-        val capped = encodeHeadCharts(mapOf("Food" to nine))
-        assertEquals(8, decodeHeadCharts(capped).getValue("Food").size)
+        val thirteen = (0 until 13).map { HeadChart("id$it", HeadChartType.COLUMNS, ChartPeriod.ONE_M) }
+        val capped = encodeHeadCharts(mapOf("Food" to thirteen))
+        assertEquals(12, decodeHeadCharts(capped).getValue("Food").size)
+
+        // New chart kinds round-trip through the same storage keys.
+        val expanded = listOf(
+            HeadChart("p1", HeadChartType.PIE, ChartPeriod.THREE_M),
+            HeadChart("r1", HeadChartType.RING, ChartPeriod.SIX_M),
+            HeadChart("rd1", HeadChartType.RADAR, ChartPeriod.ONE_Y)
+        )
+        assertEquals(expanded, decodeHeadCharts(encodeHeadCharts(mapOf("Food" to expanded)))["Food"])
     }
 
     @Test
@@ -479,7 +487,7 @@ class HeadChartsTest {
         assertTrue(prefs.headCharts.value.isEmpty())
         assertNull(fake.getString("headcharts", null))
 
-        assertEquals(8, (0 until 12).count { prefs.addHeadChart("Dining", HeadChartType.SPREAD, ChartPeriod.ONE_M) })
+        assertEquals(12, (0 until 15).count { prefs.addHeadChart("Dining", HeadChartType.SPREAD, ChartPeriod.ONE_M) })
     }
 
     @Test
@@ -576,7 +584,7 @@ class HeadChartsTest {
     fun invalidBackupChartsAreRejected() {
         assertFailsWith<IllegalArgumentException> {
             BackupManager.parse(
-                backupBase().put("charts", JSONArray().put(chartJson("Food", "c1", "PIE", "1M"))).toString(),
+                backupBase().put("charts", JSONArray().put(chartJson("Food", "c1", "SANKEY", "1M"))).toString(),
                 null
             )
         }
@@ -601,9 +609,9 @@ class HeadChartsTest {
             )
         }
         assertFailsWith<IllegalArgumentException> {
-            val nine = JSONArray()
-            (0 until 9).forEach { nine.put(chartJson("Food", "id$it", "COLUMNS", "1M")) }
-            BackupManager.parse(backupBase().put("charts", nine).toString(), null)
+            val thirteen = JSONArray()
+            (0 until 13).forEach { thirteen.put(chartJson("Food", "id$it", "COLUMNS", "1M")) }
+            BackupManager.parse(backupBase().put("charts", thirteen).toString(), null)
         }
         assertFailsWith<IllegalArgumentException> {
             BackupManager.parse(
@@ -611,5 +619,303 @@ class HeadChartsTest {
                 null
             )
         }
+    }
+
+    // ---------- pie, ring and radar ----------
+
+    @Test
+    fun pieCombinesTopSixNetSharesIntoOtherAndDropsNegativeGroups() {
+        val rows = listOf(
+            expense(600.0, today, merchant = "A"),
+            expense(100.0, today, merchant = "A", refund = true),
+            expense(200.0, today, merchant = " B "),
+            expense(170.0, today, merchant = "C"),
+            expense(160.0, today, merchant = "D"),
+            expense(150.0, today, merchant = "E"),
+            expense(140.0, today, merchant = "F"),
+            expense(130.0, today, merchant = "G"),
+            expense(120.0, today, merchant = "H"),
+            expense(50.0, today, merchant = ""),
+            expense(40.0, today, merchant = "Neg"),
+            expense(100.0, today, merchant = "Neg", refund = true)
+        )
+        val data = buildHeadChart(
+            HeadChartType.PIE, ChartPeriod.ONE_M, "Food", rows, today, heads(), zone = zone
+        ) as ShareChartData
+        assertFalse(data.ring)
+        assertEquals(12, data.txnCount)
+        close(1_620.0, data.total)
+        assertEquals(listOf("A", "B", "C", "D", "E", "F", "Other"), data.slices.map { it.label })
+        assertEquals(listOf(500.0, 200.0, 170.0, 160.0, 150.0, 140.0, 300.0), data.slices.map { it.value })
+        assertEquals(listOf(2, 1, 1, 1, 1, 1, 3), data.slices.map { it.count })
+        assertTrue(data.hasData)
+
+        val empty = buildHeadChart(
+            HeadChartType.PIE, ChartPeriod.ONE_M, "Food", emptyList(), today, heads(), zone = zone
+        ) as ShareChartData
+        assertTrue(empty.slices.isEmpty())
+        assertFalse(empty.hasData)
+    }
+
+    @Test
+    fun ringUsesNetWeekdaySharesAndRadarBuildsMondayToSundayAxes() {
+        val rows = listOf(
+            expense(500.0, today, merchant = "Swiggy"),
+            expense(100.0, today, merchant = "Swiggy", refund = true),
+            expense(250.0, today.minusDays(1), merchant = "Uber"),
+            expense(50.0, today.minusDays(4), merchant = "Bus")
+        )
+        val ring = buildHeadChart(
+            HeadChartType.RING, ChartPeriod.ONE_M, "Food", rows, today, heads(), zone = zone
+        ) as ShareChartData
+        assertTrue(ring.ring)
+        assertEquals(listOf("Fri", "Thu", "Mon"), ring.slices.map { it.label })
+        assertEquals(listOf(400.0, 250.0, 50.0), ring.slices.map { it.value })
+        assertEquals(listOf(2, 1, 1), ring.slices.map { it.count })
+        close(700.0, ring.total)
+
+        val radar = buildHeadChart(
+            HeadChartType.RADAR, ChartPeriod.ONE_M, "Food", rows, today, heads(), zone = zone
+        ) as RadarChartData
+        assertEquals(listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"), radar.axes.map { it.label })
+        assertEquals(listOf(50.0, 0.0, 0.0, 250.0, 400.0, 0.0, 0.0), radar.axes.map { it.value })
+        close(700.0, radar.total)
+        close(400.0, radar.maxValue)
+        assertEquals(4, radar.txnCount)
+        assertTrue(radar.hasData)
+
+        val refundOnly = buildHeadChart(
+            HeadChartType.RADAR, ChartPeriod.ONE_M, "Food",
+            listOf(expense(100.0, today, refund = true)), today, heads(), zone = zone
+        ) as RadarChartData
+        close(-100.0, refundOnly.total)
+        close(0.0, refundOnly.maxValue)
+        assertFalse(refundOnly.hasData)
+
+        val empty = buildHeadChart(
+            HeadChartType.RING, ChartPeriod.ONE_M, "Food", emptyList(), today, heads(), zone = zone
+        ) as ShareChartData
+        assertFalse(empty.hasData)
+    }
+
+    // ---------- Insights charts ----------
+
+    @Test
+    fun insightChartsUseVisibleNetSpendAndTheChosenRange() {
+        val from = today.minusDays(6)
+        val to = today.plusDays(1)
+        val rows = listOf(
+            expense(500.0, today, head = "Food", merchant = "Swiggy"),
+            expense(100.0, today, head = "Food", merchant = "Swiggy", refund = true),
+            expense(300.0, today.minusDays(1), head = "Travel", merchant = "Uber"),
+            expense(50.0, today.minusDays(1), head = "Travel", merchant = ""),
+            expense(999.0, today, head = "Food", excluded = true),
+            expense(5_000.0, today, head = "Salary", type = "INCOME"),
+            expense(200.0, today.minusDays(10), head = "Food", merchant = "Old")
+        )
+        assertEquals(from to to, insightChartRange(rows, ms(from), ms(to), zone))
+
+        val columns = buildInsightChart(HeadChartType.COLUMNS, rows, from, to, zone) as ColumnChartData
+        assertEquals(7, columns.points.size)
+        assertEquals(4, columns.txnCount)
+        close(750.0, columns.total)
+        close(400.0, columns.maxValue)
+        close(0.0, columns.minValue)
+
+        val pace = buildInsightChart(HeadChartType.PACE, rows, from, to, zone) as PaceChartData
+        assertEquals(7, pace.elapsedDays)
+        close(750.0, pace.total)
+        close(750.0 / 7.0, pace.dailyAverage)
+        close(750.0, pace.points.last().value)
+        assertEquals("25 Dec", pace.points.last().label)
+
+        val merchants = buildInsightChart(HeadChartType.MERCHANTS, rows, from, to, zone) as MerchantChartData
+        assertEquals(listOf("Swiggy", "Uber", "No merchant"), merchants.points.map { it.label })
+        assertEquals(listOf(400.0, 300.0, 50.0), merchants.points.map { it.value })
+        close(750.0, merchants.total)
+
+        val calendar = buildInsightChart(HeadChartType.CALENDAR, rows, from, to, zone) as CalendarChartData
+        assertEquals(7, calendar.days.size)
+        assertEquals(2, calendar.activeDays)
+        close(750.0, calendar.total)
+        assertEquals(from, calendar.fromDate)
+        assertEquals(to, calendar.toDateExclusive)
+
+        val spread = buildInsightChart(HeadChartType.SPREAD, rows, from, to, zone) as SpreadChartData
+        assertEquals(3, spread.entryCount)
+        close(850.0, spread.total)
+
+        val pie = buildInsightChart(HeadChartType.PIE, rows, from, to, zone) as ShareChartData
+        assertFalse(pie.ring)
+        assertEquals(listOf("Food", "Travel"), pie.slices.map { it.label })
+        assertEquals(listOf(400.0, 350.0), pie.slices.map { it.value })
+        close(750.0, pie.total)
+
+        val ring = buildInsightChart(HeadChartType.RING, rows, from, to, zone) as ShareChartData
+        assertTrue(ring.ring)
+        assertEquals(listOf("Swiggy", "Uber", "No merchant"), ring.slices.map { it.label })
+        assertEquals(listOf(400.0, 300.0, 50.0), ring.slices.map { it.value })
+        close(750.0, ring.total)
+
+        val radar = buildInsightChart(HeadChartType.RADAR, rows, from, to, zone) as RadarChartData
+        assertEquals(listOf(0.0, 0.0, 0.0, 350.0, 400.0, 0.0, 0.0), radar.axes.map { it.value })
+        close(750.0, radar.total)
+        assertEquals(4, radar.txnCount)
+
+        assertNull(buildInsightChart(HeadChartType.BUDGET, rows, from, to, zone))
+    }
+
+    @Test
+    fun insightChartRangeHandlesAllTimeEmptyAndEmptyCharts() {
+        val from = today.minusDays(6)
+        val to = today.plusDays(1)
+        val rows = listOf(
+            expense(50.0, today.minusDays(10), head = "Food"),
+            expense(100.0, today, head = "Food"),
+            expense(500.0, today.plusDays(3), head = "Food")
+        )
+        // All time starts on the first visible spend day before the end bound.
+        assertEquals(today.minusDays(10) to to, insightChartRange(rows, 0L, ms(to), zone))
+        // No spend yet falls back to a 30-day window ending at the range end.
+        assertEquals(to.minusDays(30) to to, insightChartRange(emptyList(), 0L, ms(to), zone))
+        // A reversed or empty range becomes a single day, never a crash.
+        assertEquals(today.minusDays(1) to today, insightChartRange(rows, ms(today), ms(today), zone))
+
+        INSIGHT_CHART_TYPES.forEach { type ->
+            val data = buildInsightChart(type, emptyList(), from, to, zone)
+            assertNotNull(data)
+            assertFalse(data!!.hasData, "$type should be empty without entries")
+        }
+        assertNull(buildInsightChart(HeadChartType.BUDGET, emptyList(), from, to, zone))
+    }
+
+    // ---------- Insights chart storage and prefs ----------
+
+    @Test
+    fun insightChartStorageSeedsDefaultsAndFiltersUnsupportedKinds() {
+        val defaults = defaultInsightCharts()
+        assertEquals(defaults, decodeInsightCharts(encodeInsightCharts(defaults)))
+        assertEquals(
+            listOf(HeadChart("keep", HeadChartType.PIE, ChartPeriod.ONE_M)),
+            decodeInsightCharts(
+                JSONArray()
+                    .put(JSONObject().put("id", "keep").put("type", "PIE").put("period", "1M"))
+                    .put(JSONObject().put("id", "keep").put("type", "RING").put("period", "1M"))
+                    .put(JSONObject().put("id", "budget").put("type", "BUDGET").put("period", "1M"))
+                    .put(JSONObject().put("id", "unknown").put("type", "SANKEY").put("period", "1M"))
+                    .put(JSONObject().put("id", "bad id").put("type", "RADAR").put("period", "1M"))
+                    .put(JSONObject().put("id", "badp").put("type", "RADAR").put("period", "2W"))
+                    .toString()
+            )
+        )
+        assertTrue(decodeInsightCharts(null).isEmpty())
+
+        val thirteen = (0 until 13).map { HeadChart("i$it", HeadChartType.PIE, ChartPeriod.ONE_M) }
+        assertEquals(12, decodeInsightCharts(encodeInsightCharts(thirteen)).size)
+    }
+
+    @Test
+    fun prefsInsightChartsSeedOnceMoveRemoveRestoreAndKeepExplicitEmpty() {
+        val fake = FakeSharedPreferences()
+        val prefs = AppPrefs(fake)
+        val seeded = defaultInsightCharts()
+        assertEquals(seeded, prefs.insightCharts.value)
+        assertTrue(prefs.addInsightChart(HeadChartType.PIE))
+        assertTrue(prefs.addInsightChart(HeadChartType.PIE))
+        assertTrue(prefs.insightCharts.value.count { it.type == HeadChartType.PIE } >= 3)
+        assertFalse(prefs.addInsightChart(HeadChartType.BUDGET))
+
+        val firstId = prefs.insightCharts.value.first().id
+        assertTrue(prefs.moveInsightChart(firstId, 1))
+        assertEquals(firstId, prefs.insightCharts.value[1].id)
+        assertTrue(prefs.moveInsightChart(firstId, -5))
+        assertEquals(firstId, prefs.insightCharts.value.first().id)
+        assertFalse(prefs.moveInsightChart(firstId, -1))
+
+        val index = 2
+        val removed = prefs.removeInsightChart(prefs.insightCharts.value[index].id)
+        assertNotNull(removed)
+        val afterRemove = prefs.insightCharts.value
+        assertTrue(prefs.restoreInsightChart(index, removed!!))
+        assertEquals(firstId, prefs.insightCharts.value.first().id)
+        assertEquals(afterRemove.size + 1, prefs.insightCharts.value.size)
+        assertFalse(prefs.restoreInsightChart(index, removed))
+        assertEquals(prefs.insightCharts.value, AppPrefs(fake).insightCharts.value)
+
+        while (prefs.insightCharts.value.size < MAX_HEAD_CHARTS) {
+            assertTrue(prefs.addInsightChart(HeadChartType.RADAR, ChartPeriod.THREE_M))
+        }
+        assertFalse(prefs.addInsightChart(HeadChartType.COLUMNS))
+
+        prefs.insightCharts.value.toList().forEach { prefs.removeInsightChart(it.id) }
+        assertTrue(prefs.insightCharts.value.isEmpty())
+        assertEquals("[]", fake.getString("insightcharts", null))
+        assertTrue(AppPrefs(fake).insightCharts.value.isEmpty())
+    }
+
+    @Test
+    fun backupInsightChartsRoundTripValidateAndRestore() {
+        val original = listOf(
+            HeadChart("i1", HeadChartType.PIE, ChartPeriod.ONE_M),
+            HeadChart("i2", HeadChartType.RING, ChartPeriod.THREE_M),
+            HeadChart("i3", HeadChartType.RADAR, ChartPeriod.ONE_Y)
+        )
+        val array = insightChartsBackupArray(original)
+        assertEquals(3, array.length())
+        assertEquals(original, parseBackupInsightCharts(array))
+        // Unsupported per-head kinds never leak into the Insights backup array.
+        assertEquals(
+            original,
+            parseBackupInsightCharts(insightChartsBackupArray(original + HeadChart("b1", HeadChartType.BUDGET, ChartPeriod.ONE_M)))
+        )
+
+        val parsed = BackupManager.parse(backupBase().put("insightCharts", array).toString(), null)
+        assertEquals(original, parsed.insightCharts)
+        assertTrue(BackupManager.parse(backupBase().toString(), null).insightCharts.isEmpty())
+
+        fun entry(id: String, type: String, period: String = "1M") =
+            JSONObject().put("id", id).put("type", type).put("period", period)
+        assertFailsWith<IllegalArgumentException> {
+            parseBackupInsightCharts(JSONArray().put(entry("x", "BUDGET")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            parseBackupInsightCharts(JSONArray().put(entry("x", "SANKEY")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            parseBackupInsightCharts(JSONArray().put(entry("bad id", "PIE")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            parseBackupInsightCharts(JSONArray().put(entry("x", "PIE", "2W")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            parseBackupInsightCharts(JSONArray().put(entry("dup", "PIE")).put(entry("dup", "RING")))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            val thirteen = JSONArray()
+            (0 until 13).forEach { thirteen.put(entry("i$it", "PIE")) }
+            parseBackupInsightCharts(thirteen)
+        }
+        // The full parser rejects the same invalid board entries.
+        assertFailsWith<IllegalArgumentException> {
+            BackupManager.parse(
+                backupBase().put("insightCharts", JSONArray().put(entry("x", "BUDGET"))).toString(), null
+            )
+        }
+
+        val fake = FakeSharedPreferences()
+        val prefs = AppPrefs(fake)
+        assertTrue(prefs.insightCharts.value.isNotEmpty())
+        prefs.reconcileAfterRestore(
+            monthlyOnly = emptySet(), accountIds = emptySet(), txnIds = emptySet(), insightKeys = emptySet(),
+            charts = emptyMap(), insightCharts = original
+        )
+        assertEquals(original, prefs.insightCharts.value)
+        assertEquals(original, AppPrefs(fake).insightCharts.value)
+        prefs.reconcileAfterRestore(
+            monthlyOnly = emptySet(), accountIds = emptySet(), txnIds = emptySet(), insightKeys = emptySet(),
+            charts = emptyMap(), insightCharts = emptyList()
+        )
+        assertTrue(prefs.insightCharts.value.isEmpty())
+        assertTrue(AppPrefs(fake).insightCharts.value.isEmpty())
     }
 }

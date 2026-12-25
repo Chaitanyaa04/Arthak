@@ -4,8 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** At most this many chart cards per head, and heads with saved charts. */
-internal const val MAX_HEAD_CHARTS = 8
+/** At most this many chart cards per head (or in Insights), and heads with saved charts. */
+internal const val MAX_HEAD_CHARTS = 12
 internal const val MAX_CHART_HEADS = 500
 internal const val MAX_BACKUP_CHART_RECORDS = MAX_CHART_HEADS * MAX_HEAD_CHARTS
 
@@ -25,6 +25,79 @@ internal fun cleanHeadChartList(charts: List<HeadChart>): List<HeadChart> {
         if (out.size >= MAX_HEAD_CHARTS) break
         if (!validChartId(chart.id) || !seen.add(chart.id)) continue
         out += chart
+    }
+    return out
+}
+
+/** Insights cards use the same shape as head cards but only global-friendly chart kinds. */
+internal fun cleanInsightChartList(charts: List<HeadChart>): List<HeadChart> =
+    cleanHeadChartList(charts.filter { isInsightChartType(it.type) })
+
+/** Serialises the saved Insights chart cards (a flat array, separate from per-head cards). */
+fun encodeInsightCharts(charts: List<HeadChart>): String {
+    val arr = JSONArray()
+    cleanInsightChartList(charts).forEach { chart ->
+        arr.put(
+            JSONObject()
+                .put("id", chart.id)
+                .put("type", chart.type.key)
+                .put("period", chart.period.key)
+        )
+    }
+    return arr.toString()
+}
+
+/** Tolerant reader for the saved Insights cards; corrupt or unknown entries are skipped. */
+fun decodeInsightCharts(raw: String?): List<HeadChart> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        val seen = HashSet<String>()
+        val out = ArrayList<HeadChart>()
+        val end = minOf(arr.length(), MAX_HEAD_CHARTS)
+        for (i in 0 until end) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id", "")
+            if (!validChartId(id) || !seen.add(id)) continue
+            val type = HeadChartType.fromKey(o.optString("type", "")) ?: continue
+            if (!isInsightChartType(type)) continue
+            val period = ChartPeriod.fromKey(o.optString("period", "")) ?: continue
+            out += HeadChart(id, type, period)
+        }
+        out
+    }.getOrDefault(emptyList())
+}
+
+/** Backup array entries for the Insights tab: id, type and period. */
+fun insightChartsBackupArray(charts: List<HeadChart>): JSONArray {
+    val arr = JSONArray()
+    cleanInsightChartList(charts).forEach { chart ->
+        arr.put(
+            JSONObject()
+                .put("id", chart.id)
+                .put("type", chart.type.key)
+                .put("period", chart.period.key)
+        )
+    }
+    return arr
+}
+
+/** Strict validation for restored Insights cards. Unknown kinds are rejected like bad ids. */
+internal fun parseBackupInsightCharts(arr: JSONArray): List<HeadChart> {
+    require(arr.length() <= MAX_HEAD_CHARTS) { "Backup exceeds insight chart limits." }
+    val seen = HashSet<String>()
+    val out = ArrayList<HeadChart>()
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: throw IllegalArgumentException("Invalid insight chart.")
+        val id = o.optString("id", "")
+        require(validChartId(id)) { "Invalid insight chart id." }
+        require(seen.add(id)) { "Duplicate insight chart in backup." }
+        val type = HeadChartType.fromKey(o.optString("type", ""))
+            ?: throw IllegalArgumentException("Invalid insight chart type.")
+        require(isInsightChartType(type)) { "Invalid insight chart type." }
+        val period = ChartPeriod.fromKey(o.optString("period", ""))
+            ?: throw IllegalArgumentException("Invalid insight chart period.")
+        out += HeadChart(id, type, period)
     }
     return out
 }

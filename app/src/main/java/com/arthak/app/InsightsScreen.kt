@@ -194,6 +194,9 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     var drill by remember { mutableStateOf<DrillRequest?>(null) }
     val savedSections by vm.prefs.insightsOrder.collectAsState()
     val hiddenKeys by vm.prefs.insightsHidden.collectAsState()
+    val insightCharts by vm.prefs.insightCharts.collectAsState()
+    var removedChart by remember { mutableStateOf<RemovedInsightChart?>(null) }
+    var addChartSheet by remember { mutableStateOf(false) }
     var hiddenSheet by remember { mutableStateOf(false) }
     var periodSheet by remember { mutableStateOf(false) }
     val sections = remember(savedSections) {
@@ -205,6 +208,14 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
 
     val now = LocalDate.now()
     val (lo, hi) = selectedRange(range, cFrom, cTo, now)
+    val insightChartHost = InsightChartHost(
+        prefs = vm.prefs,
+        charts = insightCharts,
+        txns = visibleTxns,
+        fromMs = lo,
+        toMs = hi,
+        zone = ZoneId.systemDefault()
+    )
     val ex = remember(visibleTxns, lo, hi) { visibleTxns.filter { isSpendTxn(it) && inRange(it.date, lo, hi) } }
     val total = ex.sumOf { it.myAmount }
     val cats = ex.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }.toList().sortedByDescending { it.second }
@@ -261,9 +272,9 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(3.dp))
                 Text(periodDetail, color = L.muted, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("1M", "3M", "6M", "1Y", "All", "Custom").forEachIndexed { i, l ->
-                        Chip(l, range == i) { if (i == RANGE_CUSTOM) periodSheet = true else range = i }
+                        Chip(l, range == i, compact = true) { if (i == RANGE_CUSTOM) periodSheet = true else range = i }
                     }
                 }
             }
@@ -301,6 +312,27 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
         sections.forEach { section ->
             when (section) {
+                "charts" -> item {
+                    Column {
+                        SectionBand(
+                            "Charts",
+                            detail = periodLabel,
+                            trailing = {
+                                ChartAddAction(
+                                    onClick = { addChartSheet = true },
+                                    enabled = insightCharts.size < MAX_HEAD_CHARTS
+                                )
+                            }
+                        )
+                        InsightChartsSection(
+                            host = insightChartHost,
+                            removed = removedChart,
+                            onRemoved = { removedChart = it },
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp)
+                        )
+                        Hairline()
+                    }
+                }
                 "cashflow" -> item {
                     CashFlow(visibleTxns, flowMode, { flowMode = it }) { b ->
                         drill = DrillRequest(
@@ -390,6 +422,15 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         onRestore = { vm.prefs.setInsightHidden(it, false) },
         onOpen = { hiddenSheet = false; if (!it.type.startsWith("PERSON")) vm.edit(it) },
         onDismiss = { hiddenSheet = false }
+    )
+    if (addChartSheet) AddInsightChartSheet(
+        host = insightChartHost,
+        onAdd = { type ->
+            val added = vm.prefs.addInsightChart(type)
+            if (added) addChartSheet = false
+            added
+        },
+        onDismiss = { addChartSheet = false }
     )
 }
 

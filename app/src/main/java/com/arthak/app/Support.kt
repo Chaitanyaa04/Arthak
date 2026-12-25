@@ -134,7 +134,7 @@ fun List<Account>.inDisplayOrder(order: List<Long>): List<Account> {
 }
 
 /** Sections inside Insights that can be reordered or hidden. Keys are stored in SharedPreferences. */
-val INSIGHT_SECTION_KEYS = listOf("cashflow", "cards", "compare", "balance", "rhythm", "heads", "merchants", "tags")
+val INSIGHT_SECTION_KEYS = listOf("charts", "cashflow", "cards", "compare", "balance", "rhythm", "heads", "merchants", "tags")
 private val INSIGHT_SECTIONS_HIDDEN_BY_DEFAULT = setOf("balance")
 
 /** At most this many quick-add tiles; the row stays a glance, not a second ledger. */
@@ -144,6 +144,7 @@ const val QUICK_TILE_LIMIT = 12
 fun insightHideKey(t: Txn): String = "${t.id}:${t.createdAt}"
 
 fun insightSectionLabel(key: String): String = when (key) {
+    "charts" -> "Charts"
     "cashflow" -> "Cash flow"
     "cards" -> "What stands out"
     "compare" -> "Compared to last period"
@@ -222,6 +223,8 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
     val monthlyOnlyHeads = MutableStateFlow(loadEncodedSet("monthlyonly"))
     /** Per-head charts shown in the Budget drill sheet. Separate from ledger and budget rows. */
     val headCharts = MutableStateFlow(loadHeadCharts())
+    /** Saved chart cards shown in the Insights tab. Seeded once with pie, ring, radar and columns. */
+    val insightCharts = MutableStateFlow(loadInsightCharts())
     /** False until the seeded budget has been seen once, so the quiet review line shows only then. */
     val budgetReviewed = MutableStateFlow(sp.getBoolean("budgetrev", false))
     /** "2026-12|Food|80" thresholds already shown, so an inline nudge never repeats. */
@@ -292,6 +295,18 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
 
     private fun loadHeadCharts(): Map<String, List<HeadChart>> =
         decodeHeadCharts(sp.getString("headcharts", null))
+
+    private fun loadInsightCharts(): List<HeadChart> {
+        val raw = sp.getString("insightcharts", null)
+        if (raw == null) {
+            // First open after this build: seed a useful chart board; removing cards later
+            // stores an explicit empty list so it never comes back.
+            val seeded = cleanInsightChartList(defaultInsightCharts())
+            sp.edit().putString("insightcharts", encodeInsightCharts(seeded)).apply()
+            return seeded
+        }
+        return decodeInsightCharts(raw)
+    }
 
     /**
      * Reads the saved Insights order. Unknown keys are dropped and any newly added section is
@@ -561,6 +576,62 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
         saveHeadCharts(current + (name to restored))
         return true
     }
+
+    private fun saveInsightCharts(next: List<HeadChart>) {
+        val clean = cleanInsightChartList(next)
+        insightCharts.value = clean
+        // Always keep the key, even for an empty list, so "no charts" stays a saved choice.
+        sp.edit().putString("insightcharts", encodeInsightCharts(clean)).apply()
+    }
+
+    /** Replaces the Insights chart board, used by backup restore. */
+    fun setInsightCharts(charts: List<HeadChart>) {
+        saveInsightCharts(charts)
+    }
+
+    /** Adds one card to Insights. Duplicate kinds are allowed up to the card cap. */
+    fun addInsightChart(type: HeadChartType, period: ChartPeriod = ChartPeriod.ONE_M): Boolean {
+        if (!isInsightChartType(type)) return false
+        val current = insightCharts.value
+        if (current.size >= MAX_HEAD_CHARTS) return false
+        val used = current.map { it.id }.toSet()
+        var id = newHeadChartId()
+        while (id in used) id = newHeadChartId()
+        saveInsightCharts(current + HeadChart(id, type, period))
+        return true
+    }
+
+    /** Moves one Insights card by [delta] positions inside the saved order. */
+    fun moveInsightChart(id: String, delta: Int): Boolean {
+        if (delta == 0) return false
+        val current = insightCharts.value
+        val from = current.indexOfFirst { it.id == id }
+        if (from < 0) return false
+        val to = (from + delta).coerceIn(0, current.lastIndex)
+        if (to == from) return false
+        saveInsightCharts(current.toMutableList().apply { add(to, removeAt(from)) })
+        return true
+    }
+
+    /** Removes one Insights card and returns it so the caller can offer Undo. */
+    fun removeInsightChart(id: String): HeadChart? {
+        val current = insightCharts.value
+        val index = current.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        val removed = current[index]
+        saveInsightCharts(current.toMutableList().apply { removeAt(index) })
+        return removed
+    }
+
+    /** Restores a removed Insights card at its old position for Undo. */
+    fun restoreInsightChart(index: Int, chart: HeadChart): Boolean {
+        if (!isInsightChartType(chart.type) || !validChartId(chart.id)) return false
+        val current = insightCharts.value
+        if (current.any { it.id == chart.id } || current.size >= MAX_HEAD_CHARTS) return false
+        val at = index.coerceIn(0, current.size)
+        saveInsightCharts(current.toMutableList().apply { add(at, chart) })
+        return true
+    }
     /**
      * Drops preferences that point at rows replaced by a backup restore. Restored prefs themselves
      * come from the backup; old ids (accounts, transactions, insight keys) must never leak across.
@@ -570,11 +641,13 @@ class AppPrefs private constructor(private val app: Context?, testSp: SharedPref
         accountIds: Set<Long>,
         txnIds: Set<Long>,
         insightKeys: Set<String>,
-        charts: Map<String, List<HeadChart>> = emptyMap()
+        charts: Map<String, List<HeadChart>> = emptyMap(),
+        insightCharts: List<HeadChart> = emptyList()
     ) {
         setMonthlyOnlyHeads(monthlyOnly)
         // Restored charts come from the backup; an older backup without charts clears them.
         setHeadCharts(charts)
+        setInsightCharts(insightCharts)
         setDefaultHeadsSeededV6(true)
         if (lastPaySource.value !in accountIds) setLastPaySource(0L)
         setAccountOrder(accountOrder.value.filter { it in accountIds })
